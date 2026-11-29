@@ -8,7 +8,7 @@ public class DarkerRun : ModuleRules
         PrivateIncludePaths.Add(ModuleDirectory);
         PublicDependencyModuleNames.AddRange(new[]
         {
-            "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "EnhancedInput", "VillagePlayer"
+            "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "EnhancedInput", "VillagePlayer", "AIModule"
         });
     }
 }

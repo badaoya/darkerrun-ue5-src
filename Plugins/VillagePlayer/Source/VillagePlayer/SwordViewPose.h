@@ -4,6 +4,7 @@
 #include "SwordViewPose.generated.h"
 
 class UAnimSequence;
+class UAnimMontage;
 
 // Ten cooked AO_Stand_Common / AO_Crouch_Common samples in source mesh space.
 UCLASS(BlueprintType)
@@ -24,6 +25,8 @@ public:
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> WeaponPose;
     UPROPERTY(Transient) TObjectPtr<UDarkAimSamples> Aim;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> GuardHit;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> OffhandTransition;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> OffhandMontage;
     double GuardHitStartTime=-1.;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> Adjacent;
     float DirectionWeight=0.f;

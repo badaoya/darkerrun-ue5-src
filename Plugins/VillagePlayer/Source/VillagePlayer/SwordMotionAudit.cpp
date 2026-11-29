@@ -22,6 +22,42 @@ void AVillagePlayerController::TickSwingAudit()
     {
         InputKey(FInputKeyParams(K,Down ? IE_Pressed : IE_Released,Down ? 1.0 : 0.0,false));
     };
+#if !UE_BUILD_SHIPPING
+    if (AuditMode == TEXT("m3-axe-sample"))
+    {
+        if (ReelFrame == 45) AxeAuditStart = Fighter->GetActorTransform();
+        if (ReelFrame == 50 || ReelFrame == 232) Key(EKeys::W, true);
+        if (ReelFrame == 58 || ReelFrame == 240) Key(EKeys::LeftMouseButton, true);
+        if (ReelFrame == 59 || ReelFrame == 241) Key(EKeys::LeftMouseButton, false);
+        if (ReelFrame == 188 || ReelFrame == 373) Key(EKeys::W, false);
+        if (ReelFrame == 202)
+        {
+            Fighter->SetActorTransform(AxeAuditStart, false, nullptr, ETeleportType::ResetPhysics);
+            SwitchView();
+            Fighter->Boom->bUsePawnControlRotation = false;
+            Fighter->Boom->bDoCollisionTest = false;
+            Fighter->Boom->TargetArmLength = 205.f;
+            Fighter->Boom->SocketOffset = FVector(0, 0, 0);
+            Fighter->Boom->SetWorldRotation(FRotator(-5, GetControlRotation().Yaw + 151.f, 0));
+        }
+        if (ActiveAction)
+        {
+            const float Position = Animation->Montage_GetPosition(ActiveAction);
+            const auto* Body = Fighter->GetMesh();
+            FTransform Weapon = Body->GetSocketTransform(TEXT("weapon_r"));
+            Weapon.SetScale3D(FVector::OneVector);
+            const FVector RightHand = Weapon.InverseTransformPosition(Body->GetSocketLocation(TEXT("hand_r")));
+            const FVector LeftHand = Weapon.InverseTransformPosition(Body->GetSocketLocation(TEXT("hand_l")));
+            UE_LOG(LogTemp, Display, TEXT("M3 axe sample | %d | %.3f | speed %.1f | right %s | left %s"),
+                ReelFrame, Position, Fighter->GetVelocity().Size2D(), *RightHand.ToCompactString(), *LeftHand.ToCompactString());
+        }
+        const int32 StepFrame = bThirdPerson ? ReelFrame - 240 : ReelFrame - 58;
+        if (StepFrame >= 12 && StepFrame <= 132 && StepFrame % 6 == 0)
+            FScreenshotRequest::RequestScreenshot(ReelDir / FString::Printf(TEXT("%s_%03d.png"), bThirdPerson ? TEXT("tp") : TEXT("fp"), StepFrame), false, false);
+        if (ReelFrame == 390) ConsoleCommand(TEXT("quit"));
+        return;
+    }
+#endif
     if (AuditMode == TEXT("m0"))
     {
         auto Capture = [this](const TCHAR* Filename, const TCHAR* State, bool bExpectedState)

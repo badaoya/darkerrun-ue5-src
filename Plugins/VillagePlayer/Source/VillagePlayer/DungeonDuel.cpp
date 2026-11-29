@@ -66,6 +66,7 @@ void ADungeonDuel::Initialize(ADarkSwordCharacter* InPlayer)
     const FVector Spawn(0., 4930., 103.);
     Enemy = GetWorld()->SpawnActor<ADarkSwordCharacter>(ADarkSwordCharacter::StaticClass(), Spawn, FRotator(0., -90., 0.), Params);
     if (!ensureMsgf(IsValid(Enemy), TEXT("Dungeon enemy spawn obstructed at %s"), *Spawn.ToString())) return;
+    Enemy->MountWeapon(Player->GetWeaponProfile(), true);
     Enemy->Tags.Add(TEXT("DungeonGuard"));
     Enemy->bUseControllerRotationYaw = false;
     auto* Move = Enemy->GetCharacterMovement();

@@ -1,0 +1,200 @@
+#include "WeaponTraceComponent.h"
+#include "Animation/AnimInstance.h"
+#include "CombatAttributeComponent.h"
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+
+UWeaponTraceComponent::UWeaponTraceComponent()
+{
+    PrimaryComponentTick.bCanEverTick = true;
+    PrimaryComponentTick.TickGroup = TG_PostPhysics;
+}
+
+void UWeaponTraceComponent::Configure(UStaticMeshComponent* Weapon, UStaticMeshComponent* Offhand,
+    UBoxComponent* Shape, UCombatAttributeComponent* Stats)
+{
+    Blade = Weapon;
+    Shield = Offhand;
+    GuardShape = Shape;
+    Attributes = Stats;
+}
+
+void UWeaponTraceComponent::SetProfile(UWeaponAnimProfile* Value)
+{
+    CloseSwing();
+    Profile = Value;
+}
+
+void UWeaponTraceComponent::SetGuarding(bool bGuarding, bool bWithShield)
+{
+    Attributes->SetGuarding(bGuarding);
+    bShield = bWithShield;
+    UpdateGuardShape();
+}
+
+void UWeaponTraceComponent::BeginSwing(UAnimInstance* InAnimation, UAnimMontage* InMontage, const FWeaponAttack& Attack, float Multiplier)
+{
+    CloseSwing();
+    Animation = InAnimation;
+    Montage = InMontage;
+    Swing = Attack;
+    DamageScale = Multiplier;
+    LastBlade = Blade->GetComponentTransform();
+    LastPosition = 0.f;
+}
+
+void UWeaponTraceComponent::CloseSwing()
+{
+    Animation = nullptr;
+    Montage = nullptr;
+    Swing = {};
+    HitThisSwing.Reset();
+    bWindowOpen = false;
+    bSoundPlayed = false;
+}
+
+void UWeaponTraceComponent::UpdateGuardShape()
+{
+    auto* Prop = bShield ? Shield.Get() : Blade.Get();
+    if (!Attributes->IsGuarding() || !Prop || !Prop->GetStaticMesh())
+    {
+        GuardShape->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        return;
+    }
+    const FBox Bounds = Prop->GetStaticMesh()->GetBoundingBox();
+    GuardShape->AttachToComponent(Prop, FAttachmentTransformRules::SnapToTargetIncludingScale);
+    GuardShape->SetRelativeLocation(Bounds.GetCenter());
+    GuardShape->SetBoxExtent(Bounds.GetExtent() + FVector(2.f));
+    GuardShape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+}
+
+void UWeaponTraceComponent::TickComponent(float Delta, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
+{
+    Super::TickComponent(Delta, TickType, TickFunction);
+    if (!Attributes) return;
+    if (!Animation || !Montage || !Profile || Attributes->IsFrozen()) return;
+    if (!Animation->Montage_IsActive(Montage)) { CloseSwing(); return; }
+
+    const float Position = Animation->Montage_GetPosition(Montage);
+    if (Position <= LastPosition) return;
+    const FTransform Current = Blade->GetComponentTransform();
+    const float Start = FMath::Max(LastPosition, Swing.ContactStart);
+    const float End = FMath::Min(Position, Swing.ContactEnd);
+    bWindowOpen = Position >= Swing.ContactStart && Position <= Swing.ContactEnd;
+    if (Start <= End)
+    {
+        if (!bSoundPlayed && Swing.SwingSound)
+        {
+            bSoundPlayed = true;
+            UGameplayStatics::PlaySoundAtLocation(this, Swing.SwingSound, Blade->GetComponentLocation());
+        }
+        FTransform From, To;
+        From.Blend(LastBlade, Current, (Start - LastPosition) / (Position - LastPosition));
+        To.Blend(LastBlade, Current, (End - LastPosition) / (Position - LastPosition));
+        SweepBlade(From, To);
+    }
+    LastBlade = Current;
+    LastPosition = Position;
+}
+
+void UWeaponTraceComponent::SweepBlade(const FTransform& Previous, const FTransform& Current)
+{
+    constexpr float Radius = 4.f;
+    const FVector Base = Profile->BladeBaseLocal;
+    const FVector Tip = Profile->BladeTipLocal;
+    const float Length = FVector::Distance(Current.TransformPosition(Base), Current.TransformPosition(Tip));
+    const int32 BladeSteps = FMath::Clamp(FMath::CeilToInt(Length / Radius), 1, 64);
+    const float Arc = Previous.GetRotation().AngularDistance(Current.GetRotation())
+        * FMath::Max(Base.Size(), Tip.Size()) * Current.GetScale3D().GetAbsMax();
+    const float Travel = FVector::Distance(Previous.GetLocation(), Current.GetLocation()) + Arc;
+    const int32 TimeSteps = FMath::Clamp(FMath::CeilToInt(Travel / Radius), 1, 64);
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(DarkerBladeSweep), false, GetOwner());
+    FCollisionObjectQueryParams SolidGeometry;
+    SolidGeometry.AddObjectTypesToQuery(ECC_WorldStatic);
+    SolidGeometry.AddObjectTypesToQuery(ECC_WorldDynamic);
+    TArray<FHitResult> Contacts, Hits;
+    FTransform From = Previous;
+    for (int32 Step = 1; Step <= TimeSteps; ++Step)
+    {
+        FTransform To;
+        To.Blend(Previous, Current, static_cast<float>(Step) / TimeSteps);
+        Contacts.Reset();
+        for (int32 Sample = 0; Sample <= BladeSteps; ++Sample)
+        {
+            const FVector Local = FMath::Lerp(Base, Tip, static_cast<float>(Sample) / BladeSteps);
+            const FVector Start = From.TransformPosition(Local);
+            const FVector End = To.TransformPosition(Local);
+            Hits.Reset();
+            GetWorld()->SweepMultiByChannel(Hits, Start, End, FQuat::Identity, CombatChannel, FCollisionShape::MakeSphere(Radius), Query);
+            Contacts.Append(Hits);
+            Hits.Reset();
+            GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, SolidGeometry, FCollisionShape::MakeSphere(Radius), Query);
+            for (FHitResult& Surface : Hits)
+            {
+                if (!Surface.GetComponent() || Surface.GetComponent()->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block) continue;
+                Surface.bBlockingHit = true;
+                Contacts.Add(Surface);
+            }
+        }
+        Contacts.StableSort([](const FHitResult& A, const FHitResult& B)
+        {
+            return A.Time != B.Time ? A.Time < B.Time : A.bBlockingHit && !B.bBlockingHit;
+        });
+        for (const FHitResult& Hit : Contacts)
+        {
+            if (Hit.bBlockingHit)
+            {
+                CloseSwing();
+                return;
+            }
+            if (ResolveContact(Hit)) return;
+        }
+        From = To;
+    }
+}
+
+bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
+{
+    AActor* Target = Hit.GetActor();
+    if (!Target || HitThisSwing.Contains(Target)) return false;
+    auto* Defense = Target->FindComponentByClass<UWeaponTraceComponent>();
+    if (!Defense || !Defense->Attributes || Defense->Attributes->GetHP() <= 0.f) return false;
+    const bool bDefensiveProp = Hit.GetComponent() == Defense->GuardShape;
+    UCombatAttributeComponent* TargetStats = Defense->Attributes;
+    if (bDefensiveProp)
+    {
+        const FVector ToAttacker = (GetOwner()->GetActorLocation() - Target->GetActorLocation()).GetSafeNormal2D();
+        if (!TargetStats->IsGuarding() || FVector::DotProduct(Target->GetActorForwardVector(), ToAttacker) < .35)
+            return false;
+    }
+    HitThisSwing.Add(Target);
+    const FVector SoundPosition = Hit.Location;
+    const float Damage = Profile->Damage * DamageScale;
+    const float Poise = Profile->PoiseDamage * DamageScale;
+    if (bDefensiveProp)
+    {
+        const float GuardScale = Defense->Profile ? Defense->Profile->GuardCostMultiplier : 1.f;
+        if (Defense->Profile && Defense->Profile->BlockSound)
+            UGameplayStatics::PlaySoundAtLocation(this, Defense->Profile->BlockSound, SoundPosition);
+        TargetStats->ReceiveGuardHit((Damage * .65f + 5.f) * GuardScale, Poise * .8f);
+        UE_LOG(LogTemp, Display, TEXT("M3 blade deflected %s -> %s stamina=%.1f poise=%.1f broken=%d"),
+            *GetNameSafe(GetOwner()), *GetNameSafe(Target), TargetStats->GetStamina(), TargetStats->GetPoise(),
+            TargetStats->GetEvent() == EWeaponCombatEvent::GuardBroken);
+        CloseSwing();
+        Attributes->Interrupt(EWeaponCombatEvent::Deflected, DeflectedSeconds);
+        return true;
+    }
+
+    if (Profile->HitSound)
+        UGameplayStatics::PlaySoundAtLocation(this, Profile->HitSound, SoundPosition);
+    TargetStats->ReceiveBodyHit(Damage, Poise);
+    Attributes->Notify(EWeaponCombatEvent::InflictedHit);
+    Attributes->Hitstop();
+    TargetStats->Hitstop();
+    UE_LOG(LogTemp, Display, TEXT("M3 blade hit %s -> %s HP=%.1f poise=%.1f, local hitstop=45ms"),
+        *GetNameSafe(GetOwner()), *GetNameSafe(Target), TargetStats->GetHP(), TargetStats->GetPoise());
+    return false;
+}

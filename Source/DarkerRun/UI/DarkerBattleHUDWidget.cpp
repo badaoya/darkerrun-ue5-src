@@ -1,4 +1,7 @@
 #include "UI/DarkerBattleHUDWidget.h"
+#include "CombatAttributeComponent.h"
+#include "Game/DarkerGameMode.h"
+#include "Monsters/MonsterCharacter.h"
 #include "UI/DarkerUIStyle.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -45,7 +48,8 @@ void UDarkerBattleHUDWidget::NativeOnInitialized()
     VitalityText = DarkerUI::Text(*WidgetTree, TEXT("生命   100 / 100"), 15);
     PlayerRows->AddChild(VitalityText);
     Vitality = Meter(PlayerRows, DarkerUI::Health, 206, 9);
-    PlayerRows->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree, TEXT("体力"), 13, DarkerUI::Muted))
+    StaminaText = DarkerUI::Text(*WidgetTree, TEXT("体力"), 13, DarkerUI::Muted);
+    PlayerRows->AddChildToVerticalBox(StaminaText)
         ->SetPadding(FMargin(0, 6, 0, 0));
     Exertion = Meter(PlayerRows, DarkerUI::Stamina, 206, 6);
     TierText = DarkerUI::Text(*WidgetTree, TEXT(""), 13, DarkerUI::Gold);
@@ -55,7 +59,7 @@ void UDarkerBattleHUDWidget::NativeOnInitialized()
     EnemyPanel = DarkerUI::Frame(*WidgetTree, FMargin(15, 8));
     auto* EnemyRows = WidgetTree->ConstructWidget<UVerticalBox>();
     EnemyPanel->AddChild(EnemyRows);
-    auto* EnemyName = DarkerUI::Text(*WidgetTree, TEXT("石廊守卫"), 17, DarkerUI::Gold);
+    EnemyName = DarkerUI::Text(*WidgetTree, TEXT("石廊守卫"), 17, DarkerUI::Gold);
     EnemyName->SetJustification(ETextJustify::Center);
     EnemyRows->AddChild(EnemyName);
     EnemyVitality = Meter(EnemyRows, DarkerUI::Health, 258, 8);
@@ -94,14 +98,23 @@ void UDarkerBattleHUDWidget::NativeOnInitialized()
 void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
 {
     const auto* Duel = Controller.GetDuel();
-    const int32 Health = Duel ? Duel->GetPlayerHealth() : ADungeonDuel::MaxHealth;
+    const auto* Attributes = Controller.GetCombatAttributes();
+    const int32 Health = Controller.GetPlayerHealth();
+    const int32 MaxHealth = Attributes ? FMath::RoundToInt(Attributes->GetMaxHP()) : ADungeonDuel::MaxHealth;
     if (Health != LastHealth)
     {
         LastHealth = Health;
-        VitalityText->SetText(FText::FromString(FString::Printf(TEXT("生命   %d / %d"), Health, ADungeonDuel::MaxHealth)));
-        Vitality->SetPercent(static_cast<float>(Health) / ADungeonDuel::MaxHealth);
+        VitalityText->SetText(FText::FromString(FString::Printf(TEXT("生命   %d / %d"), Health, MaxHealth)));
+        Vitality->SetPercent(static_cast<float>(Health) / MaxHealth);
     }
     Exertion->SetPercent(Controller.GetStaminaFraction());
+    const int32 MaxStamina = Attributes ? FMath::RoundToInt(Attributes->GetMaxStamina()) : 100;
+    const int32 Stamina = Attributes ? FMath::FloorToInt(Attributes->GetStamina()) : MaxStamina;
+    if (Stamina != LastStamina)
+    {
+        LastStamina = Stamina;
+        StaminaText->SetText(FText::FromString(FString::Printf(TEXT("体力   %d / %d"), Stamina, MaxStamina)));
+    }
 
     const auto* Instance = Controller.GetGameInstance<UDarkerGameInstance>();
     if (Instance && Instance->GetHideoutTier() != LastTier)
@@ -111,12 +124,32 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
             *DarkerUI::Pouch(Instance->GetSafePouchDimensions()))));
     }
 
-    const bool bEnemyVisible = Duel && Duel->IsEnemyAlive() && Duel->GetPhase() != EDuelPhase::Lost;
+    const auto* Pawn = Controller.GetPawn();
+    const auto* Mode = Pawn ? GetWorld()->GetAuthGameMode<ADarkerGameMode>() : nullptr;
+    const auto* Monster = Attributes && Pawn && Mode ? Mode->FindEnemy(*Pawn) : nullptr;
+    const bool bEnemyVisible = Monster || (Duel && Duel->IsEnemyAlive() && Duel->GetPhase() != EDuelPhase::Lost);
     EnemyPanel->SetVisibility(bEnemyVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-    if (bEnemyVisible)
+    if (Monster)
+    {
+        EnemyName->SetText(Monster->GetDefinition()->DisplayName);
+        EnemyVitality->SetPercent(Monster->Combat->GetHP() / Monster->Combat->GetMaxHP());
+    }
+    else if (bEnemyVisible)
         EnemyVitality->SetPercent(static_cast<float>(Duel->GetEnemyHealth()) / ADungeonDuel::MaxHealth);
 
     FString Event;
+    if (Attributes)
+    {
+        switch (Attributes->GetEvent())
+        {
+        case EWeaponCombatEvent::Block: Event = TEXT("格挡"); break;
+        case EWeaponCombatEvent::InflictedHit: Event = TEXT("击中"); break;
+        case EWeaponCombatEvent::ReceivedHit: Event = TEXT("受击"); break;
+        case EWeaponCombatEvent::Deflected: Event = TEXT("弹刀"); break;
+        case EWeaponCombatEvent::GuardBroken: Event = TEXT("破防"); break;
+        default: break;
+        }
+    }
     if (Duel && Duel->GetEventTimeRemaining() > 0.f)
     {
         switch (Duel->GetLastEvent())
@@ -127,6 +160,8 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
         default: break;
         }
     }
+    if (Monster && Monster->Combat->GetEvent() == EWeaponCombatEvent::GuardBroken && (Event.IsEmpty() || Event == TEXT("击中")))
+        Event = TEXT("敌人破防");
     if (Event != LastEvent)
     {
         LastEvent = Event;

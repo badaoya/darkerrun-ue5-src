@@ -1,5 +1,6 @@
 #include "Game/DarkerPlayerController.h"
 #include "Core/DarkerSaveGame.h"
+#include "CombatAttributeComponent.h"
 #include "DungeonDuel.h"
 #include "Engine/World.h"
 #include "Extraction/ExtractionZoneActor.h"
@@ -22,6 +23,15 @@ void ADarkerPlayerController::BeginPlay()
     Super::BeginPlay();
     if (!IsLocalController())
         return;
+#if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM3QA")))
+    {
+        FParse::Value(FCommandLine::Get(), TEXT("M3Output="), M3Output);
+        FParse::Value(FCommandLine::Get(), TEXT("M3Phase="), M3Phase);
+        FApp::SetFixedDeltaTime(1. / 60.);
+        FApp::SetUseFixedTimeStep(true);
+    }
+#endif
     if (const auto* Instance = GetGameInstance<UDarkerGameInstance>(); Instance && Instance->IsExpedition())
         RunTickHandle = FWorldDelegates::OnWorldPostActorTick.AddUObject(this, &ADarkerPlayerController::UpdateRunAfterActors);
     BattleHUD = CreateWidget<UDarkerBattleHUDWidget>(this);
@@ -54,7 +64,10 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
         const auto& Inventory = Instance->GetInventory();
         if (!Instance->IsLegacyQA())
         {
-            PawnCharacter->SetEquippedHands(Inventory.Equipment.At({0,0}) != nullptr, Inventory.Equipment.At({1,0}) != nullptr);
+            const auto* Main = Inventory.Equipment.At({0,0});
+            const auto* Off = Inventory.Equipment.At({1,0});
+            if (UsesModernCombat()) ApplyLoadout(Main ? Main->Item.ItemId : NAME_None, Off ? Off->Item.ItemId : NAME_None);
+            else PawnCharacter->SetEquippedHands(Main != nullptr, Off != nullptr);
             const float Factor = 1.f - Inventory.SlowdownPercent() / 100.f;
             auto* Movement = PawnCharacter->GetCharacterMovement();
             const auto* Defaults = PawnCharacter->GetClass()->GetDefaultObject<ADarkSwordCharacter>()->GetCharacterMovement();
@@ -67,9 +80,6 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
             PawnCharacter->SetEquipmentStowed(!IsThirdPersonView() && !IsSwinging() && !IsGuarding());
     }
 
-    // M1 shows exertion while preserving the existing sword and guard rules.
-    const float Rate = IsSwinging() ? -.42f : IsGuarding() ? -.24f : .45f;
-    Stamina = FMath::Clamp(Stamina + DeltaSeconds * Rate, 0.f, 1.f);
     if (BattleHUD)
     {
         BattleHUD->SetVisibility(!Panel && ShouldShowHints() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -80,6 +90,7 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
         TickM1QA(DeltaSeconds);
     if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM2QA")))
         TickM2QA(DeltaSeconds);
+    if (!M3Output.IsEmpty()) TickM3QA(DeltaSeconds);
 #endif
 }
 
@@ -100,8 +111,8 @@ FString ADarkerPlayerController::GetInteractionPrompt() const
     if (!Instance->IsLegacyQA() && Instance->IsExpedition())
     {
         if (const auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>(); Mode && GetPawn())
-            if (const auto* Loot = Mode->GetLoot(); Loot && Loot->CanInteract(*GetPawn()))
-                return TEXT("[E] 搜刮战利品宝箱");
+            if (const auto* Loot = Mode->FindLoot(*GetPawn()))
+                return Loot->GetCorpseId().IsNone() ? TEXT("[E] 搜刮战利品宝箱") : TEXT("[E] 搜刮尸体战利品");
         return {};
     }
     if (Instance->IsLegacyQA())
@@ -149,9 +160,10 @@ void ADarkerPlayerController::UseDeparture()
     if (Instance->IsExpedition() && GetPlayerHealth() > 0)
     {
         if (auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>())
-            if (auto* Loot = Mode->GetLoot(); Loot && Loot->CanInteract(*GetPawn()))
+            if (auto* Loot = Mode->FindLoot(*GetPawn()))
             {
                 Loot->SetOpened();
+                Instance->SelectCorpse(Loot->GetCorpseId());
                 OpenInventory(true, EDarkerContainer::Loot);
             }
         return;
@@ -200,6 +212,7 @@ void ADarkerPlayerController::ClosePanel()
         return;
     Panel->RemoveFromParent();
     Panel = nullptr;
+    GetGameInstance<UDarkerGameInstance>()->SelectCorpse(NAME_None);
     FlushPressedKeys();
     bShowMouseCursor = false;
     SetIgnoreMoveInput(false);
@@ -254,8 +267,30 @@ void ADarkerPlayerController::ToggleInventory()
 
 int32 ADarkerPlayerController::GetPlayerHealth() const
 {
+    if (const auto* Attributes = GetCombatAttributes()) return FMath::CeilToInt(Attributes->GetHP());
     const auto* Battle = GetDuel();
     return Battle ? Battle->GetPlayerHealth() : ADungeonDuel::MaxHealth;
+}
+
+bool ADarkerPlayerController::UsesModernCombat() const
+{
+#if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM1QA")) || FParse::Param(FCommandLine::Get(), TEXT("DarkerM2QA")))
+        return false;
+#endif
+    return true;
+}
+
+const UCombatAttributeComponent* ADarkerPlayerController::GetCombatAttributes() const
+{
+    const auto* CombatPawn = Cast<ADarkSwordCharacter>(GetPawn());
+    return UsesModernCombat() && CombatPawn ? CombatPawn->Combat.Get() : nullptr;
+}
+
+float ADarkerPlayerController::GetStaminaFraction() const
+{
+    const auto* Attributes = GetCombatAttributes();
+    return Attributes ? Attributes->GetStamina() / Attributes->GetMaxStamina() : 1.f;
 }
 
 void ADarkerPlayerController::ShowStatus(const FString& Message)
@@ -266,7 +301,7 @@ void ADarkerPlayerController::ShowStatus(const FString& Message)
 
 bool ADarkerPlayerController::UseBandage(EDarkerContainer From, FGuid Id, FString& Error)
 {
-    if (!GetDuel())
+    if (!GetDuel() && !GetCombatAttributes())
     {
         Error = TEXT("仅可在探险中受伤且存活时使用绷带。");
         return false;
@@ -274,7 +309,8 @@ bool ADarkerPlayerController::UseBandage(EDarkerContainer From, FGuid Id, FStrin
     auto* Instance = GetGameInstance<UDarkerGameInstance>();
     if (!Instance->UseBandage(From, Id, GetPlayerHealth(), Error))
         return false;
-    GetDuel()->RestoreLivingHealth(Instance->GetProgress().ActiveRun.Health);
+    if (auto* LegacyBattle = GetDuel()) LegacyBattle->RestoreLivingHealth(Instance->GetProgress().ActiveRun.Health);
+    else CastChecked<ADarkSwordCharacter>(GetPawn())->Combat->RestoreLivingHealth(Instance->GetProgress().ActiveRun.Health);
     return true;
 }
 
@@ -338,11 +374,22 @@ void ADarkerPlayerController::UpdateRun(float DeltaSeconds)
     const FGuid RunId = Progress.ActiveRun.RunId;
     auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>();
     if (Mode)
-        Mode->PrepareExpedition(*GetPawn());
-    if (GetDuel() && !bInitializedDuelHealth)
     {
-        GetDuel()->RestoreLivingHealth(Progress.ActiveRun.Health);
-        bInitializedDuelHealth = true;
+        Mode->PrepareExpedition(*GetPawn());
+        if (UsesModernCombat()) Mode->PrepareMonsters(*GetPawn());
+    }
+    if (!bInitializedDuelHealth)
+    {
+        if (auto* LegacyBattle = GetDuel())
+        {
+            LegacyBattle->RestoreLivingHealth(Progress.ActiveRun.Health);
+            bInitializedDuelHealth = true;
+        }
+        else if (UsesModernCombat())
+        {
+            CastChecked<ADarkSwordCharacter>(GetPawn())->Combat->RestoreLivingHealth(Progress.ActiveRun.Health);
+            bInitializedDuelHealth = true;
+        }
     }
 
     RetryDelay = FMath::Max(0.f, RetryDelay - DeltaSeconds);

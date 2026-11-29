@@ -64,7 +64,12 @@ void AVillagePlayerController::UpdateExpedition()
 {
     auto* Mode=GetWorld()->GetAuthGameMode<AVillageGameMode>();
     if (!Mode) return;
-    if (Mode->bDungeon && !Duel && GetWorld()->HasBegunPlay())
+    if (UsesModernCombat())
+    {
+        UpdateWeaponGuard();
+        return;
+    }
+    if (Mode->bDungeon && !Duel && GetWorld()->HasBegunPlay() && AuditMode != TEXT("m3-axe-sample"))
     {
         Duel=GetWorld()->SpawnActor<ADungeonDuel>();
         if (Duel) Duel->Initialize(Fighter);

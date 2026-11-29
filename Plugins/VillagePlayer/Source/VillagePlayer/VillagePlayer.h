@@ -16,6 +16,12 @@ class UStaticMeshComponent;
 class ADungeonDuel;
 class APlayerStart;
 class USoundBase;
+class UBoxComponent;
+class UCombatAttributeComponent;
+class UWeaponTraceComponent;
+class UWeaponAnimProfile;
+struct FWeaponAttack;
+enum class EWeaponCombatEvent : uint8;
 
 UCLASS()
 class VILLAGEPLAYER_API ADarkSwordCharacter : public ACharacter
@@ -27,13 +33,29 @@ public:
     UPROPERTY() TObjectPtr<UCameraComponent> View;
     UPROPERTY() TObjectPtr<USpringArmComponent> Boom;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Blade;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UCombatAttributeComponent> Combat;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UWeaponTraceComponent> WeaponTrace;
     void SetView(bool ThirdPerson);
-    void UpdateGuardView(bool Guarding, float Pitch, float Delta);
+    void UpdateGuardView(bool Guarding, float Pitch, float Delta, bool bAdjustCamera = true);
     void SetEquipmentStowed(bool bStowed);
     void SetEquippedHands(bool bMainHand, bool bOffHand);
     bool HasMainHand() const { return bHasMainHand; }
     bool HasOffHand() const { return bHasOffHand; }
+    UWeaponAnimProfile* GetWeaponProfile() const { return WeaponProfile; }
+    void MountWeapon(UWeaponAnimProfile* Profile, bool bOffHand, UWeaponAnimProfile* ShieldOnly = nullptr);
+    UAnimMontage* PlayWeaponAction(UAnimSequence* Clip, float Rate = 1.f, float BlendIn = .16f, float BlendOut = .20f,
+        UAnimSequence* OffhandClip = nullptr);
+    UAnimMontage* StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale = 1.f, float DamageScale = 1.f);
+    void SetWeaponGuard(bool bActive);
+    void EnableCombatTarget();
+    void SetDeathPose();
+protected:
+    void BeginPlay() override;
 private:
+    void ReactToCombat(EWeaponCombatEvent Event);
+    UPROPERTY() TObjectPtr<UBoxComponent> TorsoTarget;
+    UPROPERTY() TObjectPtr<UBoxComponent> GuardTarget;
+    UPROPERTY() TObjectPtr<UWeaponAnimProfile> WeaponProfile;
     UPROPERTY() TObjectPtr<USceneComponent> ShieldGrip;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Shield;
     FTransform GripBlendStart=FTransform::Identity;
@@ -56,11 +78,18 @@ public:
     bool IsSwinging() const { return bImpactPending || (ActiveAction && !Strike.IsNone()); }
     bool ShouldShowHints() const { return bHints; }
     bool IsThirdPersonView() const { return bThirdPerson; }
+    void ApplyLoadout(FName MainHandItemId, FName OffHandItemId);
 protected:
     virtual void UseDeparture();
     virtual void QuitPractice();
     void LowerShield();
+    virtual bool UsesModernCombat() const { return false; }
 private:
+    void UpdateWeaponGuard();
+    void ResetAttack();
+    void PlayCounter();
+    void ReceiveCombatEvent(EWeaponCombatEvent Event);
+    const FWeaponAttack* GetAttack() const;
     UPROPERTY() TObjectPtr<ADarkSwordCharacter> Fighter;
     UPROPERTY() TObjectPtr<USwordAnimation> Animation;
     UPROPERTY() TMap<FName,UAnimSequence*> Clips;
@@ -74,6 +103,10 @@ private:
     UPROPERTY() TObjectPtr<ADungeonDuel> Duel;
     UPROPERTY() TObjectPtr<UAnimSequence> GuardIdle;
     UPROPERTY() TArray<TObjectPtr<USoundBase>> SwingSounds;
+    UPROPERTY() TMap<FName, TObjectPtr<UWeaponAnimProfile>> WeaponProfiles;
+    UPROPERTY() TObjectPtr<UAnimMontage> GuardTransition;
+    FName AppliedMainHand = NAME_None, AppliedOffHand = NAME_None;
+    bool bLoadoutApplied = false, bRiposteReady = false, bCounter = false;
     bool bGuardHeld=false, bGuardActive=false, bImpactPending=false, bTravelRequested=false;
     void UpdateExpedition();
     void RaiseShield();
@@ -91,6 +124,9 @@ private:
     void ToggleHints();
     FString ReelDir, AuditMode;
     int32 ReelFrame=0;
+#if !UE_BUILD_SHIPPING
+    FTransform AxeAuditStart;
+#endif
     void TickSwingAudit();
 };
 

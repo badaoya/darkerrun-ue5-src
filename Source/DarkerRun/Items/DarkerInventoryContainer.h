@@ -40,6 +40,14 @@ struct FDarkerInventoryContainer
 };
 
 USTRUCT()
+struct FDarkerCorpseLoot
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FVector Location = FVector::ZeroVector;
+    UPROPERTY(SaveGame) FDarkerInventoryContainer Contents = FDarkerInventoryContainer(FIntPoint(6, 4));
+};
+
+USTRUCT()
 struct FDarkerInventoryState
 {
     GENERATED_BODY()
@@ -48,6 +56,8 @@ struct FDarkerInventoryState
     UPROPERTY(SaveGame) FDarkerInventoryContainer Stash = FDarkerInventoryContainer(FIntPoint(10, 10));
     UPROPERTY(SaveGame) FDarkerInventoryContainer Equipment = FDarkerInventoryContainer(FIntPoint(3, 1), true);
     UPROPERTY(SaveGame) FDarkerInventoryContainer Loot = FDarkerInventoryContainer(FIntPoint(6, 4));
+    UPROPERTY(SaveGame) TMap<FName, FDarkerCorpseLoot> Corpses;
+    FName SelectedCorpse;
 
     const FDarkerInventoryContainer& Get(EDarkerContainer Kind) const;
     FDarkerInventoryContainer& Get(EDarkerContainer Kind);

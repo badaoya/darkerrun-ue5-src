@@ -1,30 +1,45 @@
 ﻿#include "VillagePlayer.h"
 #include "DungeonDuel.h"
+#include "CombatAttributeComponent.h"
 #include "SwordViewPose.h"
+#include "WeaponTraceComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/Canvas.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
-namespace
-{
-struct FChainWindow { float Transition, Close; };
-// AM_ArmingSword_Stand_Attack_01 and _02, transition notify and end of the input window.
-constexpr FChainWindow ChainWindows[]={{.8374711f,1.12995f},{.9333334f,1.25955f}};
-}
-
 void AVillagePlayerController::Swing()
 {
-    if (!Animation || !Fighter || !Fighter->HasMainHand() || bGuardHeld || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling()) return;
+    if (!Animation || !Fighter || !Fighter->HasMainHand() || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling()) return;
+    if (UsesModernCombat())
+    {
+        if (!Fighter->Combat->CanAct()) return;
+        if (bRiposteReady && !ActiveAction) { PlayCounter(); return; }
+    }
+    if (bGuardHeld) return;
     if (Duel && (Duel->GetPhase()==EDuelPhase::Lost || Duel->GetPhase()==EDuelPhase::Won)) return;
     if (!ActiveAction) { PlayStrike(1); return; }
-    if (ComboStep>0 && ComboStep<3 && Animation->Montage_GetPosition(ActiveAction)<=ChainWindows[ComboStep-1].Close)
+    if (const auto* Attack = GetAttack(); Attack && Attack->ChainClose > 0.f && Animation->Montage_GetPosition(ActiveAction) <= Attack->ChainClose)
         bQueuedSwing=true;
 }
 
 void AVillagePlayerController::PlayStrike(int32 Step)
 {
     const FName Next(*FString::Printf(TEXT("Attack_%02d"),Step));
+    const auto* Profile = Fighter->GetWeaponProfile();
+    if (!Profile || !Profile->Attacks.IsValidIndex(Step - 1)) return;
+    if (UsesModernCombat())
+    {
+        if (auto* Action = Fighter->StartWeaponSwing(Profile->Attacks[Step - 1]))
+        {
+            GuardTransition = nullptr;
+            ActiveAction = Action;
+            ComboStep = Step;
+            Strike = Next;
+            bQueuedSwing = bCounter = false;
+        }
+        return;
+    }
     FAlphaBlendArgs In,Out;
     In.BlendTime=Step==1 ? .20f : .25f;
     In.BlendOption=EAlphaBlendOption::Linear;
@@ -94,25 +109,34 @@ void AVillagePlayerController::UpdateMotion(float Delta)
     Animation->Adjacent=Clips.FindRef(Adjacent);
     Animation->DirectionWeight=Fraction;
     Animation->WeaponPose=Stride ? Clips.FindChecked(Fighter->bIsCrouched ? TEXT("CrouchIdle") : TEXT("ArmedMove")) : Animation->Ground.Get();
-    if (bGuardActive && GuardIdle) Animation->WeaponPose=GuardIdle;
+    if (UsesModernCombat())
+    {
+        if (const auto* Profile = Fighter->GetWeaponProfile(); Profile && JumpPhase == EJumpPhase::Ground)
+        {
+            if (!Stride) Animation->Ground = Fighter->bIsCrouched ? Profile->CrouchIdle : Profile->Idle;
+            Animation->WeaponPose = bGuardActive ? Profile->GuardIdle
+                : (Stride && !Fighter->bIsCrouched ? Profile->ArmedMove : (Fighter->bIsCrouched ? Profile->CrouchIdle : Profile->Idle));
+        }
+    }
+    else if (bGuardActive && GuardIdle) Animation->WeaponPose=GuardIdle;
     Animation->bIsMoving=Stride;
     Animation->bGroundLoops=JumpPhase!=EJumpPhase::Start && JumpPhase!=EJumpPhase::Land;
     Animation->bCrouching=Fighter->bIsCrouched;
     Animation->Pitch=FRotator::NormalizeAxis(GetControlRotation().Pitch);
     if (!ActiveAction) return;
-    // Sample once inside each original Attack.Collision notify window.
-    constexpr float ImpactTime[]={.49f,.465f,.64f};
-    if (bImpactPending && ComboStep>=1 && ComboStep<=3 &&
-        Animation->Montage_GetPosition(ActiveAction)>=ImpactTime[ComboStep-1])
+    const auto* Attack = GetAttack();
+    const float Position = Animation->Montage_GetPosition(ActiveAction);
+    // The compatibility duel still consumes one legacy strike inside the source window.
+    if (!UsesModernCombat() && bImpactPending && Attack && Position >= (Attack->ContactStart + Attack->ContactEnd) * .5f)
     {
         bImpactPending=false;
         StrikeImpact();
     }
     if (!Animation->Montage_IsActive(ActiveAction))
     {
-        ActiveAction=nullptr; Strike=NAME_None; ComboStep=0; bQueuedSwing=false;
+        ResetAttack();
     }
-    else if (bQueuedSwing && ComboStep>0 && ComboStep<3 && Animation->Montage_GetPosition(ActiveAction)>=ChainWindows[ComboStep-1].Transition)
+    else if (bQueuedSwing && Attack && Attack->ChainTransition > 0.f && Position >= Attack->ChainTransition)
         PlayStrike(ComboStep+1);
 }
 

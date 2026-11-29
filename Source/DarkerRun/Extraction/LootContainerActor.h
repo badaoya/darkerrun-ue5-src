@@ -13,7 +13,10 @@ public:
     ALootContainerActor();
     bool CanInteract(const APawn& Pawn) const;
     void SetOpened();
+    void SetCorpseId(FName Id) { CorpseId = Id; }
+    FName GetCorpseId() const { return CorpseId; }
 
 private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Chest;
+    FName CorpseId;
 };

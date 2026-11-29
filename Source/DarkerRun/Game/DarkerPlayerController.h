@@ -21,7 +21,8 @@ public:
     void Depart(EDarkerMap Map);
     void PreviewTier(int32 Tier);
     FString GetInteractionPrompt() const;
-    float GetStaminaFraction() const { return Stamina; }
+    float GetStaminaFraction() const;
+    const UCombatAttributeComponent* GetCombatAttributes() const;
     float GetExtractionProgress() const { return ExtractionElapsed / 3.f; }
     int32 GetPlayerHealth() const;
     bool UseBandage(EDarkerContainer From, FGuid Id, FString& Error);
@@ -29,6 +30,7 @@ public:
     bool UpgradeHideout(FString& Error);
 
 protected:
+    bool UsesModernCombat() const override;
     void UseDeparture() override;
     void QuitPractice() override;
 
@@ -46,7 +48,6 @@ private:
 
     UPROPERTY() TObjectPtr<UDarkerBattleHUDWidget> BattleHUD;
     UPROPERTY() TObjectPtr<UUserWidget> Panel;
-    float Stamina = 1.f;
     float ExtractionElapsed = 0.f;
     float RetryDelay = 0.f;
     float StatusSeconds = 0.f;
@@ -58,6 +59,15 @@ private:
 #if !UE_BUILD_SHIPPING
     void TickM1QA(float DeltaSeconds);
     void TickM2QA(float DeltaSeconds);
+    void TickM3QA(float DeltaSeconds);
+    FString M3Output;
+    FString M3Phase;
+    int32 M3Frame = 0;
+    int32 M3VideoFrame = 0;
+    float M3ActionTime = 0.f;
+    float M3LastHP = 0.f;
+    bool bM3CapturedHit = false, bM3SawBreak = false;
+    FGuid M3Picked;
     float QAElapsed = 0.f;
     int32 QAStep = 0;
 #endif

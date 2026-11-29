@@ -28,6 +28,7 @@ TMap<FName, FDarkerItemDefinition> MakeCatalog()
         return Catalog.Add(Item.ItemId, MoveTemp(Item));
     };
     Add(TEXT("t1_iron_sword"), TEXT("铁制武装剑"), TEXT("营地可补给的单手铁剑。"), {1,3}, 2.f, 1, C::Weapon, R::Common, 30, E::MainHand);
+    Add(TEXT("t2_battle_axe"), TEXT("双刃战斧"), TEXT("双手武器。装备时收起副手盾。"), {2,4}, 5.2f, 1, C::Weapon, R::Uncommon, 90, E::MainHand).bTwoHanded = true;
     Add(TEXT("t1_round_shield"), TEXT("铁箍木盾"), TEXT("铁箍固定的木盾，可格挡正面来袭。"), {2,2}, 2.5f, 1, C::Shield, R::Common, 25, E::OffHand);
     Add(TEXT("t1_cloth_tunic"), TEXT("粗布护衣"), TEXT("厚布与皮扣缝成的轻便护衣。"), {2,2}, 1.5f, 1, C::Armor, R::Common, 18, E::Armor);
     auto& Iron = Add(TEXT("reliquary_iron"), TEXT("铁封匣"), TEXT("旧铁封印下藏着炉火铭纹。"), {2,2}, 4.f, 1, C::Reliquary, R::Rare, 125);

@@ -22,7 +22,9 @@ private:
     UPROPERTY() TObjectPtr<UProgressBar> Vitality;
     UPROPERTY() TObjectPtr<UProgressBar> Exertion;
     UPROPERTY() TObjectPtr<UProgressBar> EnemyVitality;
+    UPROPERTY() TObjectPtr<UTextBlock> EnemyName;
     UPROPERTY() TObjectPtr<UTextBlock> VitalityText;
+    UPROPERTY() TObjectPtr<UTextBlock> StaminaText;
     UPROPERTY() TObjectPtr<UTextBlock> TierText;
     UPROPERTY() TObjectPtr<UBorder> EnemyPanel;
     UPROPERTY() TObjectPtr<UBorder> EventPanel;
@@ -33,6 +35,7 @@ private:
     UPROPERTY() TObjectPtr<UTextBlock> ExitText;
     UPROPERTY() TObjectPtr<UTextBlock> PromptText;
     int32 LastHealth = INDEX_NONE;
+    int32 LastStamina = INDEX_NONE;
     int32 LastTier = INDEX_NONE;
     FString LastEvent;
     FString LastPrompt;

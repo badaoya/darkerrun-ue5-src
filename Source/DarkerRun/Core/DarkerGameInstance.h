@@ -36,6 +36,8 @@ public:
     bool SettleRun(FGuid Id, EDarkerReturn Result, FString& Error);
     bool AcknowledgeReceipt(FString& Error);
     bool RecordHealth(int32 Health, FString& Error);
+    void SelectCorpse(FName Id);
+    bool RecordCorpse(FName Id, const FDarkerCorpseLoot& Loot, FString& Error);
     bool UseBandage(EDarkerContainer From, FGuid Id, int32 Health, FString& Error);
     bool MoveItem(EDarkerContainer From, EDarkerContainer To, FGuid Id, FIntPoint Cell, bool bRotated, FString& Error);
     bool QuickMove(EDarkerContainer From, EDarkerContainer To, FGuid Id, FString& Error);

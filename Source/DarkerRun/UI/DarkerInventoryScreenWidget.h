@@ -47,6 +47,7 @@ private:
 
     UPROPERTY() TMap<EDarkerContainer, TObjectPtr<UCanvasPanel>> Grids;
     UPROPERTY() TObjectPtr<UTextBlock> Weight;
+    UPROPERTY() TObjectPtr<UTextBlock> EquipmentLabels;
     UPROPERTY() TObjectPtr<UTextBlock> SelectedName;
     UPROPERTY() TObjectPtr<UTextBlock> SelectedInfo;
     UPROPERTY() TObjectPtr<UTextBlock> Message;

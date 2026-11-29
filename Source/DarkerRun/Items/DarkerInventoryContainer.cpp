@@ -151,7 +151,9 @@ const FDarkerInventoryContainer& FDarkerInventoryState::Get(EDarkerContainer Kin
     case EDarkerContainer::Pouch: return Pouch;
     case EDarkerContainer::Stash: return Stash;
     case EDarkerContainer::Equipment: return Equipment;
-    case EDarkerContainer::Loot: return Loot;
+    case EDarkerContainer::Loot:
+        if (const auto* Corpse = Corpses.Find(SelectedCorpse)) return Corpse->Contents;
+        return Loot;
     default: return Backpack;
     }
 }
@@ -215,6 +217,31 @@ bool FDarkerInventoryState::QuickMove(EDarkerContainer From, EDarkerContainer To
     auto& Source = Candidate.Get(From);
     auto& Destination = Candidate.Get(To);
     const auto* Entry = Source.Find(Id);
+    const auto* Definition = Entry ? DarkerItems::Find(Entry->Item.ItemId) : nullptr;
+    if (From != To && To == EDarkerContainer::Equipment && Definition && Definition->EquipSlot == EDarkerEquipSlot::MainHand)
+    {
+        const FDarkerItemInstance NewWeapon = Entry->Item;
+        Source.Entries.RemoveAt(Entry - Source.Entries.GetData());
+        if (const auto* Existing = Destination.At({0, 0}))
+        {
+            if (!Source.Insert(Existing->Item))
+            {
+                Error = TEXT("没有足够空间放下原来的武器。");
+                return false;
+            }
+            Destination.Entries.RemoveAt(Existing - Destination.Entries.GetData());
+        }
+        if (!Destination.Insert(NewWeapon))
+        {
+            Error = TEXT("主手装备槽不可用。");
+            return false;
+        }
+        ++Source.Version;
+        ++Destination.Version;
+        *this = MoveTemp(Candidate);
+        Error.Reset();
+        return true;
+    }
     if (From == To || !Entry || !Destination.Insert(Entry->Item, Entry->bRotated))
     {
         Error = Entry ? TEXT("目标容器空间不足。") : TEXT("物品已移动，请重新选择。");
@@ -271,10 +298,8 @@ bool FDarkerInventoryState::IsValid(FIntPoint PouchDimensions) const
         || Loot.Dimensions != FIntPoint(6,4))
         return false;
     TSet<FGuid> Ids;
-    for (const auto Kind : Containers)
+    auto ValidateContainer = [&Ids](const FDarkerInventoryContainer& Source, bool bSlots)
     {
-        const auto& Source = Get(Kind);
-        const bool bSlots = Kind == EDarkerContainer::Equipment;
         if (Source.bEquipment != bSlots || Source.Version < 0)
             return false;
         FDarkerInventoryContainer Validated(Source.Dimensions, bSlots);
@@ -285,7 +310,16 @@ bool FDarkerInventoryState::IsValid(FIntPoint PouchDimensions) const
             Ids.Add(Entry.Item.InstanceId);
             Validated.Entries.Add(Entry);
         }
+        return true;
+    };
+    for (const auto Kind : Containers)
+    {
+        const auto& Source = Kind == EDarkerContainer::Loot ? Loot : Get(Kind);
+        if (!ValidateContainer(Source, Kind == EDarkerContainer::Equipment)) return false;
     }
+    for (const auto& Corpse : Corpses)
+        if (Corpse.Key.IsNone() || Corpse.Value.Location.ContainsNaN() || Corpse.Value.Contents.Dimensions != Loot.Dimensions
+            || !ValidateContainer(Corpse.Value.Contents, false)) return false;
     return true;
 }
 
@@ -362,6 +396,8 @@ bool FDarkerInventoryState::AddStarter(FString& Error)
 
 void FDarkerInventoryState::SeedLoot()
 {
+    Corpses.Reset();
+    SelectedCorpse = NAME_None;
     Loot.Entries.Reset();
     for (const TCHAR* Id : {TEXT("reliquary_iron"), TEXT("reliquary_silver"), TEXT("treasure_silver_chalice"), TEXT("cons_bandage")})
         Loot.Insert(DarkerItems::Create(Id));

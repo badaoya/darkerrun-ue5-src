@@ -1,12 +1,17 @@
 ﻿#include "VillagePlayer.h"
 #include "DungeonDuel.h"
+#include "CombatAttributeComponent.h"
+#include "WeaponAnimProfile.h"
+#include "WeaponTraceComponent.h"
 #include "Sound/SoundBase.h"
 #include "SwordViewPose.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InputComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -42,8 +47,6 @@ ADarkSwordCharacter::ADarkSwordCharacter()
     Blade->SetRelativeLocationAndRotation(FVector(0,0,-SwordGripHeight*SwordScale),FRotator(0,90,0));
     Blade->SetRelativeScale3D(FVector(SwordScale));
     Blade->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    static ConstructorHelpers::FObjectFinder<UStaticMesh> Sword(TEXT("/Game/FantasyWeapons/Meshes/SM_Sword.SM_Sword"));
-    Blade->SetStaticMesh(Sword.Object);
 
     ShieldGrip=CreateDefaultSubobject<USceneComponent>(TEXT("ShieldGrip"));
     ShieldGrip->SetupAttachment(Body,TEXT("weapon_l"));
@@ -81,6 +84,110 @@ ADarkSwordCharacter::ADarkSwordCharacter()
     Move->MaxWalkSpeed=200.f;
     Move->MaxWalkSpeedCrouched=110.f;
     Move->JumpZVelocity=470.f;
+
+    Combat = CreateDefaultSubobject<UCombatAttributeComponent>(TEXT("CombatAttributes"));
+    WeaponTrace = CreateDefaultSubobject<UWeaponTraceComponent>(TEXT("WeaponTrace"));
+    TorsoTarget = CreateDefaultSubobject<UBoxComponent>(TEXT("CombatTorso"));
+    TorsoTarget->SetupAttachment(Body, TEXT("spine_02"));
+    TorsoTarget->SetAbsolute(false, true, true);
+    TorsoTarget->SetBoxExtent(FVector(22, 23, 32));
+    GuardTarget = CreateDefaultSubobject<UBoxComponent>(TEXT("CombatGuard"));
+    GuardTarget->SetupAttachment(GetRootComponent());
+    for (auto* Target : {TorsoTarget.Get(), GuardTarget.Get()})
+    {
+        Target->SetCollisionObjectType(ECC_Pawn);
+        Target->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Target->SetCollisionResponseToChannel(UWeaponTraceComponent::CombatChannel, ECR_Overlap);
+        Target->SetGenerateOverlapEvents(false);
+        Target->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    }
+    WeaponTrace->Configure(Blade, Shield, GuardTarget, Combat);
+    WeaponTrace->AddTickPrerequisiteComponent(Body);
+}
+
+void ADarkSwordCharacter::BeginPlay()
+{
+    Super::BeginPlay();
+    Combat->OnCombatEvent.AddUObject(this, &ADarkSwordCharacter::ReactToCombat);
+}
+
+void ADarkSwordCharacter::EnableCombatTarget()
+{
+    TorsoTarget->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+}
+
+void ADarkSwordCharacter::MountWeapon(UWeaponAnimProfile* Profile, bool bOffHand, UWeaponAnimProfile* ShieldOnly)
+{
+    WeaponProfile = Profile ? Profile : (bOffHand ? ShieldOnly : nullptr);
+    WeaponTrace->SetProfile(WeaponProfile);
+    Blade->SetStaticMesh(Profile ? Profile->Mesh.Get() : nullptr);
+    if (Profile) Blade->SetRelativeTransform(Profile->Grip);
+    SetEquippedHands(Profile != nullptr, bOffHand && (!Profile || !Profile->bTwoHanded));
+}
+
+UAnimMontage* ADarkSwordCharacter::PlayWeaponAction(UAnimSequence* Clip, float Rate, float BlendIn, float BlendOut, UAnimSequence* OffhandClip)
+{
+    auto* Anim = Cast<USwordAnimation>(GetMesh()->GetAnimInstance());
+    if (!Anim || !Clip) return nullptr;
+    FAlphaBlendArgs In, Out;
+    In.BlendTime = BlendIn;
+    Out.BlendTime = BlendOut;
+    Out.BlendOption = EAlphaBlendOption::Cubic;
+    auto* Montage = Anim->PlaySlotAnimationAsDynamicMontage_WithBlendArgs(Clip, TEXT("DefaultSlot"), In, Out, Rate);
+    Anim->OffhandTransition = OffhandClip;
+    Anim->OffhandMontage = OffhandClip ? Montage : nullptr;
+    return Montage;
+}
+
+UAnimMontage* ADarkSwordCharacter::StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale, float DamageScale)
+{
+    if (!WeaponProfile || !Attack.Clip || !Combat->Spend(WeaponProfile->StaminaCost)) return nullptr;
+    SetWeaponGuard(false);
+    auto* Montage = PlayWeaponAction(Attack.Clip, WeaponProfile->AttackSpeed * SpeedScale, .2f, .3f);
+    if (Montage)
+    {
+        Combat->SetBusy(true);
+        WeaponTrace->BeginSwing(GetMesh()->GetAnimInstance(), Montage, Attack, DamageScale);
+    }
+    return Montage;
+}
+
+void ADarkSwordCharacter::SetWeaponGuard(bool bActive)
+{
+    WeaponTrace->SetGuarding(bActive, HasOffHand());
+}
+
+void ADarkSwordCharacter::ReactToCombat(EWeaponCombatEvent Event)
+{
+    if (Event == EWeaponCombatEvent::Block && WeaponProfile)
+    {
+        PlayWeaponAction(WeaponProfile->GuardBlock, 1.f, .04f, .13f);
+        return;
+    }
+    if (Event == EWeaponCombatEvent::ReceivedHit || Event == EWeaponCombatEvent::GuardBroken)
+    {
+        if (auto* Anim = Cast<USwordAnimation>(GetMesh()->GetAnimInstance()))
+        {
+            Anim->GuardHit = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/GuardHitFront.GuardHitFront"));
+            Anim->GuardHitStartTime = GetWorld()->GetTimeSeconds();
+        }
+    }
+    if (Event == EWeaponCombatEvent::Deflected || Event == EWeaponCombatEvent::GuardBroken || Event == EWeaponCombatEvent::Death)
+    {
+        WeaponTrace->CloseSwing();
+        SetWeaponGuard(false);
+        Combat->SetBusy(false);
+        if (Event == EWeaponCombatEvent::Death)
+            SetDeathPose();
+        else if (WeaponProfile)
+            PlayWeaponAction(WeaponProfile->Deflected, Event == EWeaponCombatEvent::GuardBroken ? .62f : 1.f, .04f, .2f);
+    }
+}
+
+void ADarkSwordCharacter::SetDeathPose()
+{
+    TorsoTarget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    GetCharacterMovement()->DisableMovement();
 }
 
 void ADarkSwordCharacter::SetView(bool ThirdPerson)
@@ -124,7 +231,7 @@ void ADarkSwordCharacter::SetEquippedHands(bool bMainHand, bool bOffHand)
     Shield->SetVisibility(!bEquipmentStowed && bHasOffHand);
 }
 
-void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delta)
+void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delta, bool bAdjustCamera)
 {
     if (!Guarding && !bPalmMounted && GuardViewWeight==0.f && GripBlend==1.f) return;
     auto* Body=GetMesh();
@@ -136,7 +243,7 @@ void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delt
     const FVector SocketScale=Body->GetSocketTransform(TEXT("camera")).GetScale3D();
     const float Height=18.f-.26f*FMath::Max(0.f,Pitch);
     const FVector EyeOffset=FVector(-14,14,Height)/SocketScale;
-    View->SetRelativeLocation(EyeOffset*FMath::SmoothStep(0.f,1.f,GuardViewWeight));
+    if (bAdjustCamera) View->SetRelativeLocation(EyeOffset*FMath::SmoothStep(0.f,1.f,GuardViewWeight));
 
     if (Guarding!=bPalmMounted)
     {
@@ -202,6 +309,16 @@ void AVillagePlayerController::OnPossess(APawn* InPawn)
         SwingSounds.Add(LoadObject<USoundBase>(nullptr,*Name));
     }
     bThirdPerson=false;
+    WeaponProfiles.Reset();
+    bLoadoutApplied=false;
+    auto* DefaultProfile = UWeaponAnimProfile::CreateNative(this, TEXT("t1_iron_sword"));
+    WeaponProfiles.Add(DefaultProfile->ItemId, DefaultProfile);
+    Fighter->MountWeapon(DefaultProfile, true);
+    if (UsesModernCombat())
+    {
+        Fighter->EnableCombatTarget();
+        Fighter->Combat->OnCombatEvent.AddUObject(this, &AVillagePlayerController::ReceiveCombatEvent);
+    }
     Fighter->SetView(false);
     bShowMouseCursor=false;
     SetInputMode(FInputModeGameOnly());
@@ -211,6 +328,18 @@ void AVillagePlayerController::OnPossess(APawn* InPawn)
     {
         FParse::Value(FCommandLine::Get(),TEXT("SwingAudit="),AuditMode);
         FApp::SetFixedDeltaTime(1./60.); FApp::SetUseFixedTimeStep(true);
+#if !UE_BUILD_SHIPPING
+        if (AuditMode == TEXT("m3-axe-sample"))
+        {
+            auto* Axe = UWeaponAnimProfile::CreateNative(this, TEXT("t2_battle_axe"));
+            checkf(Axe && Axe->MatchesSkeleton(*Body->GetSkeletalMeshAsset()), TEXT("M3 sample assets or skeleton mismatch"));
+            Fighter->MountWeapon(Axe, false);
+            Clips.Add(TEXT("Idle"), Axe->Idle);
+            Clips.Add(TEXT("ArmedMove"), Axe->ArmedMove);
+            Clips.Add(TEXT("Attack_01"), Axe->Attacks[0].Clip);
+            Fighter->GetCharacterMovement()->MaxWalkSpeed = 100.f;
+        }
+#endif
     }
     UpdateMotion(0.f);
     UE_LOG(LogTemp,Display,TEXT("Dark 10817 player: %s | mesh %s | sword %s | %d native sequences | view %s | grip %s"),
@@ -238,7 +367,7 @@ void AVillagePlayerController::PlayerTick(float Delta)
     Super::PlayerTick(Delta);
     if (!Fighter || !Animation) return;
     UpdateExpedition();
-    if (!bThirdPerson) Fighter->UpdateGuardView(bGuardActive,FRotator::NormalizeAxis(GetControlRotation().Pitch),Delta);
+    Fighter->UpdateGuardView(bGuardActive && Fighter->HasOffHand(), FRotator::NormalizeAxis(GetControlRotation().Pitch), Delta, !bThirdPerson);
     if (!ReelDir.IsEmpty()) TickSwingAudit();
     const FVector Input(float(IsInputKeyDown(EKeys::W))-float(IsInputKeyDown(EKeys::S)),
                         float(IsInputKeyDown(EKeys::D))-float(IsInputKeyDown(EKeys::A)),0);

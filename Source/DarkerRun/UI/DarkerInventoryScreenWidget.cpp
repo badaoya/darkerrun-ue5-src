@@ -83,7 +83,8 @@ void UDarkerInventoryScreenWidget::Configure(bool bInExternal, EDarkerContainer 
     if (bExternal)
     {
         auto* Left = Column(CellSize * Inventory().Get(External).Dimensions.X + 28);
-        AddGrid(*Left, External, External == K::Stash ? TEXT("永久仓库   10 × 10") : TEXT("战利品宝箱   6 × 4"));
+        AddGrid(*Left, External, External == K::Stash ? TEXT("永久仓库   10 × 10")
+            : (Inventory().SelectedCorpse.IsNone() ? TEXT("战利品宝箱   6 × 4") : TEXT("尸体战利品   6 × 4")));
         if (External == K::Stash)
         {
             Starter = DarkerUI::Button(*WidgetTree, TEXT("领取 T1 保底铁剑盾"), true);
@@ -95,8 +96,8 @@ void UDarkerInventoryScreenWidget::Configure(bool bInExternal, EDarkerContainer 
 
     auto* Middle = Column(EquipmentWidth);
     AddGrid(*Middle, K::Equipment, TEXT("穿戴装备"));
-    Middle->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree, TEXT("主手      副手      护甲"), 13, DarkerUI::Muted))
-        ->SetPadding(FMargin(0,5,0,18));
+    EquipmentLabels = DarkerUI::Text(*WidgetTree, TEXT(""), 13, DarkerUI::Muted);
+    Middle->AddChildToVerticalBox(EquipmentLabels)->SetPadding(FMargin(0,5,0,18));
     const auto Pouch = Inventory().Pouch.Dimensions;
     AddGrid(*Middle, K::Pouch, FString::Printf(TEXT("安全袋   %d × %d"), Pouch.X, Pouch.Y), true);
     Middle->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree, TEXT("阵亡仍保留其中物品"), 14, DarkerUI::Gold))
@@ -244,6 +245,9 @@ void UDarkerInventoryScreenWidget::Refresh()
     for (const auto& Grid : Grids)
         RebuildGrid(Grid.Key, *Grid.Value);
     const auto& Items = Inventory();
+    const auto* Main = Items.Equipment.At({0, 0});
+    const auto* MainDef = Main ? DarkerItems::Find(Main->Item.ItemId) : nullptr;
+    EquipmentLabels->SetText(FText::FromString(MainDef && MainDef->bTwoHanded ? TEXT("主手    副手已收起    护甲") : TEXT("主手      副手      护甲")));
     const float Slowdown = Items.SlowdownPercent();
     Weight->SetText(FText::FromString(FString::Printf(TEXT("负重 %.2f / 12.0 kg  ·  移速 %s%.2f%%"),
         Items.CarriedWeight(), Slowdown > 0.f ? TEXT("-") : TEXT(""), Slowdown)));
@@ -438,6 +442,16 @@ void UDarkerInventoryScreenWidget::QuickAction(K From, const FDarkerGridEntry& E
     const auto Id = Entry.Item.InstanceId;
     auto* Instance = Controller()->GetGameInstance<UDarkerGameInstance>();
     FString Error;
+    const auto* Definition = DarkerItems::Find(Entry.Item.ItemId);
+    if (!bPreferPouch && (From == K::Backpack || From == K::Stash)
+        && Definition && Definition->EquipSlot == EDarkerEquipSlot::MainHand)
+    {
+        const bool bEquipped = Instance->QuickMove(From, K::Equipment, Id, Error);
+        if (bEquipped) SelectedContainer = K::Equipment;
+        ShowMessage(bEquipped ? TEXT("主手武器已切换。") : Error, !bEquipped);
+        Refresh();
+        return;
+    }
     if (Instance->IsExpedition() && (From == K::Backpack || From == K::Pouch)
         && Entry.Item.ItemId == FName(TEXT("cons_bandage")) && !bPreferPouch)
     {

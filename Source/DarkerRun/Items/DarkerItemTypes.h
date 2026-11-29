@@ -39,6 +39,7 @@ struct FDarkerItemDefinition
     UPROPERTY() EDarkerItemCategory Category = EDarkerItemCategory::Material;
     UPROPERTY() EDarkerItemRarity Rarity = EDarkerItemRarity::Common;
     UPROPERTY() EDarkerEquipSlot EquipSlot = EDarkerEquipSlot::None;
+    UPROPERTY() bool bTwoHanded = false;
     UPROPERTY() int32 Value = 0;
     UPROPERTY() TSoftObjectPtr<UTexture2D> Icon;
     UPROPERTY() TArray<FDarkerItemYield> FieldBreakOutputs;

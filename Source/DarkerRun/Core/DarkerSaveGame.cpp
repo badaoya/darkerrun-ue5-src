@@ -43,7 +43,7 @@ bool UDarkerSaveGame::Validate() const
         || (LastReceipt.RunId.IsValid() && !SettledRunIds.Contains(LastReceipt.RunId.ToString())))
         return false;
     if (!ActiveRun.IsActive())
-        return Inventory.Loot.Entries.IsEmpty();
+        return Inventory.Loot.Entries.IsEmpty() && Inventory.Corpses.IsEmpty();
     return (ActiveRun.Map == EDarkerMap::DepthsBelow || ActiveRun.Map == EDarkerMap::ChurchVillage)
         && !SettledRunIds.Contains(ActiveRun.RunId.ToString())
         && ActiveRun.Health > 0 && ActiveRun.Health <= 100

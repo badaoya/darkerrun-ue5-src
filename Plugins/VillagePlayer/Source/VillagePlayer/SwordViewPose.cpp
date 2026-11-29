@@ -1,5 +1,6 @@
 #include "SwordViewPose.h"
 #include "Animation/AnimInstanceProxy.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimationPoseData.h"
 #include "Animation/AnimNodeSpaceConversions.h"
@@ -212,6 +213,8 @@ struct FSwordProxy : FAnimInstanceProxy
     FAnimNode_LayeredBoneBlend Ground;
     FAnimNode_Slot Reaction;
     FMovingStrikeSlot Action;
+    FAnimNode_LayeredBoneBlend Offhand;
+    FGuardHitSample OffhandSample;
     FAnimNode_ConvertLocalToComponentSpace Component;
     FAnimNode_ModifyBone CrouchOffsets[3];
     FAnimNode_LegIK Feet;
@@ -237,7 +240,18 @@ struct FSwordProxy : FAnimInstanceProxy
         Branch(TEXT("camera_root"),1); Branch(TEXT("ik_pelvis_root"),1);
         Ground.bMeshSpaceRotationBlend=true;
         Action.Source.SetLinkNode(&Ground); Action.SlotName=TEXT("DefaultSlot"); Action.bAlwaysUpdateSourcePose=true;
-        Component.LocalPose.SetLinkNode(&Action);
+        // Heater shield keys drive the left arm during paired sword transitions.
+        Offhand.BasePose.SetLinkNode(&Action);
+        Offhand.AddPose();
+        Offhand.BlendPoses[0].SetLinkNode(&OffhandSample);
+        for (const FName Bone : {FName(TEXT("clavicle_l")), FName(TEXT("ik_hand_l"))})
+        {
+            FBranchFilter Filter;
+            Filter.BoneName = Bone;
+            Filter.BlendDepth = 1;
+            Offhand.LayerSetup[0].BranchFilters.Add(Filter);
+        }
+        Component.LocalPose.SetLinkNode(&Offhand);
 
         // BlendMachine_Crouch lowers the three independent trees by the same amount.
         // Grounded IK uses the original animated foot targets as the capsule shrinks.
@@ -281,6 +295,15 @@ struct FSwordProxy : FAnimInstanceProxy
     {
         FAnimInstanceProxy::PreUpdate(Instance,Dt);
         const auto& Anim=*CastChecked<USwordAnimation>(Instance);
+        Offhand.BlendWeights[0] = 0.f;
+        OffhandSample.Clip = Anim.OffhandTransition;
+        if (OffhandSample.Clip && Anim.OffhandMontage && Anim.Montage_IsActive(Anim.OffhandMontage))
+        {
+            const float Length = Anim.OffhandMontage->GetPlayLength();
+            const float Position = Anim.Montage_GetPosition(Anim.OffhandMontage);
+            OffhandSample.Time = OffhandSample.Clip->GetPlayLength() * FMath::Clamp(Position / Length, 0.f, 1.f);
+            Offhand.BlendWeights[0] = FMath::SmoothStep(0.f, .16f, Position) * FMath::SmoothStep(0.f, .20f, Length - Position);
+        }
         Playback.Advance(Anim,Dt);
         Ground.BlendWeights[0]=0.f;
         for (const auto& S : Playback.States) if (S.Stride || S.Base!=S.Weapon) Ground.BlendWeights[0]+=S.Weight;

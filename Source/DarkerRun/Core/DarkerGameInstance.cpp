@@ -42,14 +42,16 @@ void UDarkerGameInstance::Init()
     const TCHAR* Command = FCommandLine::Get();
 #if !UE_BUILD_SHIPPING
     bLegacyQA = FParse::Param(Command, TEXT("DarkerM1QA"));
-    if (FParse::Param(Command, TEXT("DarkerM2QA")))
+    const bool bM2QA = FParse::Param(Command, TEXT("DarkerM2QA"));
+    const bool bM3QA = FParse::Param(Command, TEXT("DarkerM3QA"));
+    if (bM2QA || bM3QA)
     {
         // A QA launch may never fall through to the production save directory.
         FString Profile;
-        if (FParse::Value(Command, TEXT("M2Profile="), Profile)
-            && FPaths::GetCleanFilename(Profile) == Profile && Profile.StartsWith(TEXT("m2-"))
+        if (FParse::Value(Command, bM3QA ? TEXT("M3Profile=") : TEXT("M2Profile="), Profile)
+            && FPaths::GetCleanFilename(Profile) == Profile && Profile.StartsWith(bM3QA ? TEXT("m3-") : TEXT("m2-"))
             && FPaths::MakeValidFileName(Profile) == Profile)
-            SaveDirectory = FPaths::ProjectDir() / TEXT("Saved/M2/Profiles") / Profile;
+            SaveDirectory = FPaths::ProjectDir() / (bM3QA ? TEXT("Saved/M3/Profiles") : TEXT("Saved/M2/Profiles")) / Profile;
         else
             bTransient = true;
     }
@@ -85,6 +87,8 @@ void UDarkerGameInstance::Init()
     bCanWriteProgress |= !bLegacyExists;
     if (!Progress->InitializeInventoryFromLegacy())
         bCanWriteProgress = false;
+    if (!bLegacyExists && !bLegacyQA && !FParse::Param(Command, TEXT("DarkerM2QA")) && bCanWriteProgress)
+        Progress->Inventory.Stash.Insert(DarkerItems::Create(TEXT("t2_battle_axe")));
 
     if (bCanWriteProgress && !bTransient)
     {
@@ -96,7 +100,9 @@ void UDarkerGameInstance::Init()
 
 UDarkerSaveGame* UDarkerGameInstance::CopyProgress()
 {
-    return DuplicateObject<UDarkerSaveGame>(Progress, this);
+    auto* Candidate = DuplicateObject<UDarkerSaveGame>(Progress, this);
+    Candidate->Inventory.SelectedCorpse = Progress->Inventory.SelectedCorpse;
+    return Candidate;
 }
 
 bool UDarkerGameInstance::Commit(UDarkerSaveGame* Candidate, FString& Error)
@@ -230,6 +236,8 @@ bool UDarkerGameInstance::SettleRun(FGuid Id, EDarkerReturn Result, FString& Err
         Items.Loot.Entries.Reset();
         ++Items.Loot.Version;
     }
+    Items.Corpses.Reset();
+    Items.SelectedCorpse = NAME_None;
     Candidate->SettledRunIds.Add(RunKey);
     Candidate->ActiveRun = FDarkerActiveRun();
     if (!Commit(Candidate, Error))
@@ -289,6 +297,20 @@ bool UDarkerGameInstance::CanAccess(EDarkerContainer Kind) const
     if (Kind == EDarkerContainer::Stash)
         return CurrentMap == EDarkerMap::Hideout && !Progress->ActiveRun.IsActive();
     return CurrentMap == EDarkerMap::Hideout || IsExpedition();
+}
+
+void UDarkerGameInstance::SelectCorpse(FName Id)
+{
+    Progress->Inventory.SelectedCorpse = Id;
+}
+
+bool UDarkerGameInstance::RecordCorpse(FName Id, const FDarkerCorpseLoot& Loot, FString& Error)
+{
+    if (!IsExpedition() || Id.IsNone()) return false;
+    if (Progress->Inventory.Corpses.Contains(Id)) return true;
+    auto* Candidate = CopyProgress();
+    Candidate->Inventory.Corpses.Add(Id, Loot);
+    return Commit(Candidate, Error);
 }
 
 bool UDarkerGameInstance::MoveItem(EDarkerContainer From, EDarkerContainer To, FGuid Id, FIntPoint Cell,
