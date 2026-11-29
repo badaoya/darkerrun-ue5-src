@@ -60,6 +60,12 @@ private:
     void TickM1QA(float DeltaSeconds);
     void TickM2QA(float DeltaSeconds);
     void TickM3QA(float DeltaSeconds);
+    void TickM4QA(float DeltaSeconds);
+    FString M4Output, M4Phase;
+    int32 M4Frame = 0, M4VideoFrame = 0;
+    float M4StepSeconds = 0.f;
+    double M4RenderWarmupStart = 0.;
+    bool bM4BossCapture = false;
     FString M3Output;
     FString M3Phase;
     int32 M3Frame = 0;

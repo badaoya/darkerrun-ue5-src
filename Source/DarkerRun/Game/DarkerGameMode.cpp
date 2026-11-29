@@ -1,15 +1,34 @@
 #include "Game/DarkerGameMode.h"
+#include "AssetCompilingManager.h"
 #include "Core/DarkerGameInstance.h"
 #include "Extraction/ExtractionZoneActor.h"
 #include "Extraction/LootContainerActor.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerStart.h"
 #include "Game/DarkerPlayerController.h"
 #include "HAL/IConsoleManager.h"
 
 ADarkerGameMode::ADarkerGameMode()
 {
     PlayerControllerClass = ADarkerPlayerController::StaticClass();
+}
+
+void ADarkerGameMode::StartPlay()
+{
+#if WITH_EDITOR
+    if (const auto* Instance = GetGameInstance<UDarkerGameInstance>())
+    {
+        const auto Map = Instance->GetCurrentMap();
+        if (Map == EDarkerMap::Multistory || Map == EDarkerMap::Prison)
+        {
+            auto& Compiling = FAssetCompilingManager::Get();
+            UE_LOG(LogTemp, Display, TEXT("M4 expedition loading %d queued assets"), Compiling.GetNumRemainingAssets());
+            Compiling.FinishAllCompilation();
+        }
+    }
+#endif
+    Super::StartPlay();
 }
 
 void ADarkerGameMode::PrepareExpedition(const APawn& Pawn)
@@ -90,4 +109,30 @@ void ADarkerGameMode::InitGame(const FString& MapName, const FString& Options, F
     UE_LOG(LogTemp, Display, TEXT("M1 mode %s GI=%d Reflections=%d"), *GetWorld()->GetPackage()->GetName(),
         Console.FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod"))->GetInt(),
         Console.FindConsoleVariable(TEXT("r.ReflectionMethod"))->GetInt());
+}
+
+AActor* ADarkerGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+    const auto* Instance = GetGameInstance<UDarkerGameInstance>();
+    if (!Instance || Instance->GetCurrentMap() != EDarkerMap::Prison)
+        return Super::ChoosePlayerStart_Implementation(Player);
+
+    UWorld* World = GetWorld();
+    for (const FVector& Probe : {FVector(6175, 26040, 420), FVector(6050, 25800, 420),
+         FVector(6100, 26200, 420), FVector(5750, 25800, 420)})
+    {
+        FHitResult Floor;
+        if (!World->LineTraceSingleByChannel(Floor, Probe, Probe - FVector(0, 0, 440), ECC_Visibility)
+            || Floor.ImpactNormal.Z < .85 || !Floor.GetActor()
+            || !Floor.GetActor()->GetName().StartsWith(TEXT("Landscape"))) continue;
+        const FVector Spawn = Floor.ImpactPoint + FVector(0, 0, 96);
+        if (World->OverlapBlockingTestByChannel(Spawn, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(40, 93)))
+            continue;
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        UE_LOG(LogTemp, Display, TEXT("M4 Prison PlayerStart %s floor=%s"), *Spawn.ToString(), *GetNameSafe(Floor.GetActor()));
+        return World->SpawnActor<APlayerStart>(Spawn, FRotator(0, -90, 0), Params);
+    }
+    UE_LOG(LogTemp, Error, TEXT("M4 no clear Prison player start"));
+    return Super::ChoosePlayerStart_Implementation(Player);
 }

@@ -116,6 +116,13 @@ void ADarkSwordCharacter::EnableCombatTarget()
     TorsoTarget->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 }
 
+void ADarkSwordCharacter::ConfigureCombatBody(FName Bone, FVector Extents, FVector Offset)
+{
+    TorsoTarget->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, Bone);
+    TorsoTarget->SetRelativeLocation(Offset);
+    TorsoTarget->SetBoxExtent(Extents);
+}
+
 void ADarkSwordCharacter::MountWeapon(UWeaponAnimProfile* Profile, bool bOffHand, UWeaponAnimProfile* ShieldOnly)
 {
     WeaponProfile = Profile ? Profile : (bOffHand ? ShieldOnly : nullptr);
@@ -123,6 +130,26 @@ void ADarkSwordCharacter::MountWeapon(UWeaponAnimProfile* Profile, bool bOffHand
     Blade->SetStaticMesh(Profile ? Profile->Mesh.Get() : nullptr);
     if (Profile) Blade->SetRelativeTransform(Profile->Grip);
     SetEquippedHands(Profile != nullptr, bOffHand && (!Profile || !Profile->bTwoHanded));
+}
+
+void ADarkSwordCharacter::MountShield(FName ItemId)
+{
+    if (ItemId == TEXT("t3_plank_shield"))
+    {
+        static const TCHAR* Path = TEXT("/Game/YI_NPC/Meshes/Giant_Shared/Weapons/SM_Giant_PlankShield.SM_Giant_PlankShield");
+        auto* Plank = LoadObject<UStaticMesh>(nullptr, Path);
+        if (Plank)
+        {
+            const FRotator Rotation(0, 55, 0);
+            const FVector Scale(.83, .83, .83);
+            Shield->SetStaticMesh(Plank);
+            Shield->SetRelativeTransform(FTransform(Rotation, Rotation.RotateVector(FVector(0, -13, 0) * Scale), Scale));
+            return;
+        }
+    }
+    const auto* Defaults = GetDefault<ADarkSwordCharacter>();
+    Shield->SetStaticMesh(Defaults->Shield->GetStaticMesh());
+    Shield->SetRelativeTransform(Defaults->Shield->GetRelativeTransform());
 }
 
 UAnimMontage* ADarkSwordCharacter::PlayWeaponAction(UAnimSequence* Clip, float Rate, float BlendIn, float BlendOut, UAnimSequence* OffhandClip)

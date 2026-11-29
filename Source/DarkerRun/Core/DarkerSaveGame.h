@@ -24,6 +24,7 @@ public:
     bool InitializeInventoryFromLegacy();
     void UpdateStatistics();
     bool Validate() const;
+    int32 PlayerMaxHealth() const;
     bool ApplyHideoutUpgrade(FString& Error);
     static FIntPoint UpgradeCost(int32 Tier);
     FIntPoint GetSafePouchDimensions() const;

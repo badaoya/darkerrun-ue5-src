@@ -2,9 +2,11 @@
 #include "Animation/AnimInstance.h"
 #include "CombatAttributeComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
 #include "Kismet/GameplayStatics.h"
 
 UWeaponTraceComponent::UWeaponTraceComponent()
@@ -100,6 +102,8 @@ void UWeaponTraceComponent::TickComponent(float Delta, ELevelTick TickType, FAct
 {
     Super::TickComponent(Delta, TickType, TickFunction);
     if (!Attributes) return;
+    if (Profile && Profile->bAlignBetweenHands && !Attributes->IsFrozen())
+        AlignBetweenHands();
     if (!Animation || !Montage || !Profile || Attributes->IsFrozen()) return;
     if (!Animation->Montage_IsActive(Montage)) { CloseSwing(); return; }
 
@@ -123,6 +127,23 @@ void UWeaponTraceComponent::TickComponent(float Delta, ELevelTick TickType, FAct
     }
     LastBlade = Current;
     LastPosition = Position;
+}
+
+void UWeaponTraceComponent::AlignBetweenHands()
+{
+    const auto* Character = Cast<ACharacter>(GetOwner());
+    if (!Character || !Blade) return;
+    const auto* Mesh = Character->GetMesh();
+    const FTransform Wrist = Mesh->GetSocketTransform(TEXT("hand_r"));
+    const FVector RightPalm = FMath::Lerp(Wrist.GetLocation(), Mesh->GetSocketLocation(TEXT("middle_01_r")), .6);
+    const FVector LeftPalm = FMath::Lerp(Mesh->GetSocketLocation(TEXT("hand_l")),
+        Mesh->GetSocketLocation(TEXT("middle_01_l")), .6);
+    const FVector Axis = (LeftPalm - RightPalm).GetSafeNormal();
+    if (Axis.IsNearlyZero()) return;
+    // These pack meshes are longitudinal in Z. Fit their shaft to the original hand tracks before sampling the sweep.
+    const FQuat Rotation = FRotationMatrix::MakeFromZY(Axis, Wrist.GetUnitAxis(EAxis::Y)).ToQuat();
+    const FVector Pivot = RightPalm + Axis * Profile->Grip.GetLocation().Z;
+    Blade->SetWorldTransform(FTransform(Rotation, Pivot, Profile->Grip.GetScale3D()));
 }
 
 void UWeaponTraceComponent::SweepBlade(const FTransform& Previous, const FTransform& Current)
@@ -184,6 +205,7 @@ bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
     if (!Target || HitThisSwing.Contains(Target)) return false;
     auto* Defense = Target->FindComponentByClass<UWeaponTraceComponent>();
     if (!Defense || !Defense->Attributes || Defense->Attributes->GetHP() <= 0.f) return false;
+    if (Attributes->IsHostileNPC() && Defense->Attributes->IsHostileNPC()) return false;
     const bool bDefensiveProp = Hit.GetComponent() == Defense->GuardShape;
     UCombatAttributeComponent* TargetStats = Defense->Attributes;
     if (bDefensiveProp)
@@ -194,8 +216,8 @@ bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
     }
     HitThisSwing.Add(Target);
     const FVector SoundPosition = Hit.Location;
-    const float Damage = Profile->Damage * DamageScale;
-    const float Poise = Profile->PoiseDamage * DamageScale;
+    const float Damage = Attributes->ScaleAttackDamage(Profile->Damage * DamageScale);
+    const float Poise = Attributes->ScalePoiseDamage(Profile->PoiseDamage * DamageScale);
     if (bDefensiveProp)
     {
         const float GuardScale = Defense->Profile ? Defense->Profile->GuardCostMultiplier : 1.f;

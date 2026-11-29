@@ -1,4 +1,6 @@
 #include "Core/DarkerSaveGame.h"
+#include "Core/DarkerGameInstance.h"
+#include "Items/DarkerCraftingCatalog.h"
 
 bool UDarkerSaveGame::InitializeInventoryFromLegacy()
 {
@@ -44,10 +46,15 @@ bool UDarkerSaveGame::Validate() const
         return false;
     if (!ActiveRun.IsActive())
         return Inventory.Loot.Entries.IsEmpty() && Inventory.Corpses.IsEmpty();
-    return (ActiveRun.Map == EDarkerMap::DepthsBelow || ActiveRun.Map == EDarkerMap::ChurchVillage)
+    return DarkerMaps::IsOpen(ActiveRun.Map)
         && !SettledRunIds.Contains(ActiveRun.RunId.ToString())
-        && ActiveRun.Health > 0 && ActiveRun.Health <= 100
+        && ActiveRun.Health > 0 && ActiveRun.Health <= PlayerMaxHealth()
         && ActiveRun.Before.IsValid(GetSafePouchDimensions());
+}
+
+int32 UDarkerSaveGame::PlayerMaxHealth() const
+{
+    return 100 + DarkerCrafting::EquipmentBonuses(Inventory).BonusHealth;
 }
 
 FIntPoint UDarkerSaveGame::UpgradeCost(int32 Tier)

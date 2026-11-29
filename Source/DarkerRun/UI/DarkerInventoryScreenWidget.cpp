@@ -1,4 +1,5 @@
 #include "UI/DarkerInventoryScreenWidget.h"
+#include "Items/DarkerCraftingCatalog.h"
 #include "UI/DarkerUIStyle.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
@@ -267,10 +268,15 @@ void UDarkerInventoryScreenWidget::UpdateSelection()
     const auto* Definition = Entry ? DarkerItems::Find(Entry->Item.ItemId) : nullptr;
     SelectedName->SetText(FText::FromString(Definition ? Definition->DisplayName : TEXT("选择物品查看详情")));
     SelectedName->SetColorAndOpacity(Definition ? DarkerItems::RarityColor(Definition->Rarity) : DarkerUI::Muted);
-    SelectedInfo->SetText(FText::FromString(Definition
+    FString Info = Definition
         ? FString::Printf(TEXT("%s\n%d × %d   ·   %.2f kg / 件   ·   价值 %d"), *Definition->Description,
             Definition->GridSize.X, Definition->GridSize.Y, Definition->WeightKg, Definition->Value)
-        : TEXT("")));
+        : FString();
+    if (Entry)
+        for (const auto& Affix : Entry->Item.Affixes)
+            if (const FString Label = DarkerCrafting::AffixText(Affix); !Label.IsEmpty())
+                Info += TEXT("\n") + Label;
+    SelectedInfo->SetText(FText::FromString(Info));
     const bool bCanOpen = Definition && Definition->Category == EDarkerItemCategory::Reliquary && SelectedContainer != K::Loot;
     Reliquary->SetVisibility(bCanOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 }

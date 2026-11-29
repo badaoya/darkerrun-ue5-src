@@ -1,4 +1,5 @@
 #include "UI/DarkerBattleHUDWidget.h"
+#include "Monsters/CaveTrollBossCharacter.h"
 #include "CombatAttributeComponent.h"
 #include "Game/DarkerGameMode.h"
 #include "Monsters/MonsterCharacter.h"
@@ -101,9 +102,10 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
     const auto* Attributes = Controller.GetCombatAttributes();
     const int32 Health = Controller.GetPlayerHealth();
     const int32 MaxHealth = Attributes ? FMath::RoundToInt(Attributes->GetMaxHP()) : ADungeonDuel::MaxHealth;
-    if (Health != LastHealth)
+    if (Health != LastHealth || MaxHealth != LastMaxHealth)
     {
         LastHealth = Health;
+        LastMaxHealth = MaxHealth;
         VitalityText->SetText(FText::FromString(FString::Printf(TEXT("生命   %d / %d"), Health, MaxHealth)));
         Vitality->SetPercent(static_cast<float>(Health) / MaxHealth);
     }
@@ -127,11 +129,20 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
     const auto* Pawn = Controller.GetPawn();
     const auto* Mode = Pawn ? GetWorld()->GetAuthGameMode<ADarkerGameMode>() : nullptr;
     const auto* Monster = Attributes && Pawn && Mode ? Mode->FindEnemy(*Pawn) : nullptr;
+    const auto* Boss = Cast<ACaveTrollBossCharacter>(Monster);
     const bool bEnemyVisible = Monster || (Duel && Duel->IsEnemyAlive() && Duel->GetPhase() != EDuelPhase::Lost);
     EnemyPanel->SetVisibility(bEnemyVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
     if (Monster)
     {
-        EnemyName->SetText(Monster->GetDefinition()->DisplayName);
+        if (Boss)
+        {
+            const FText Hint = Boss->CombatHint();
+            const FString Phase = Boss->IsPhaseTwo() ? TEXT("二阶段") : TEXT("一阶段");
+            EnemyName->SetText(FText::FromString(TEXT("洞穴巨魔  ·  ") + Phase
+                + (Hint.IsEmpty() ? FString() : TEXT("  ·  ") + Hint.ToString())));
+        }
+        else if (const auto* Definition = Monster->GetDefinition())
+            EnemyName->SetText(Definition->DisplayName);
         EnemyVitality->SetPercent(Monster->Combat->GetHP() / Monster->Combat->GetMaxHP());
     }
     else if (bEnemyVisible)

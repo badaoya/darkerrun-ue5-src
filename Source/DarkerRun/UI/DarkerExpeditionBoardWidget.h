@@ -18,10 +18,14 @@ private:
     void Select(EDarkerMap Map);
     UFUNCTION() void SelectDepths();
     UFUNCTION() void SelectVillage();
+    UFUNCTION() void SelectMultistory();
+    UFUNCTION() void SelectPrison();
     UFUNCTION() void Depart();
 
     UPROPERTY() TObjectPtr<UButton> DepthsCard;
     UPROPERTY() TObjectPtr<UButton> VillageCard;
+    UPROPERTY() TObjectPtr<UButton> MultistoryCard;
+    UPROPERTY() TObjectPtr<UButton> PrisonCard;
     UPROPERTY() TObjectPtr<UButton> DepartButton;
     EDarkerMap Selection = EDarkerMap::Unknown;
 };

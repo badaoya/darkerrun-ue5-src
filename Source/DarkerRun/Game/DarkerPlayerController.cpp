@@ -5,11 +5,13 @@
 #include "Engine/World.h"
 #include "Extraction/ExtractionZoneActor.h"
 #include "Extraction/LootContainerActor.h"
+#include "Game/DarkerAudio.h"
 #include "Game/DarkerGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/InputComponent.h"
 #include "Hideout/HideoutManagerActor.h"
 #include "Hideout/HideoutSubsystem.h"
+#include "Items/DarkerCraftingCatalog.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "UI/DarkerBattleHUDWidget.h"
@@ -28,6 +30,13 @@ void ADarkerPlayerController::BeginPlay()
     {
         FParse::Value(FCommandLine::Get(), TEXT("M3Output="), M3Output);
         FParse::Value(FCommandLine::Get(), TEXT("M3Phase="), M3Phase);
+        FApp::SetFixedDeltaTime(1. / 60.);
+        FApp::SetUseFixedTimeStep(true);
+    }
+    else if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM4QA")))
+    {
+        FParse::Value(FCommandLine::Get(), TEXT("M4Output="), M4Output);
+        FParse::Value(FCommandLine::Get(), TEXT("M4Phase="), M4Phase);
         FApp::SetFixedDeltaTime(1. / 60.);
         FApp::SetUseFixedTimeStep(true);
     }
@@ -66,7 +75,13 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
         {
             const auto* Main = Inventory.Equipment.At({0,0});
             const auto* Off = Inventory.Equipment.At({1,0});
-            if (UsesModernCombat()) ApplyLoadout(Main ? Main->Item.ItemId : NAME_None, Off ? Off->Item.ItemId : NAME_None);
+            if (UsesModernCombat())
+            {
+                ApplyLoadout(Main ? Main->Item.ItemId : NAME_None, Off ? Off->Item.ItemId : NAME_None);
+                const auto Bonuses = DarkerCrafting::EquipmentBonuses(Inventory);
+                PawnCharacter->Combat->SetPlayerEquipment(100 + Bonuses.BonusHealth, Bonuses.DamageMultiplier,
+                    Bonuses.PoiseMultiplier, Bonuses.BlockCostMultiplier, Instance->GetCurrentMap() == EDarkerMap::Hideout);
+            }
             else PawnCharacter->SetEquippedHands(Main != nullptr, Off != nullptr);
             const float Factor = 1.f - Inventory.SlowdownPercent() / 100.f;
             auto* Movement = PawnCharacter->GetCharacterMovement();
@@ -91,6 +106,7 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
     if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM2QA")))
         TickM2QA(DeltaSeconds);
     if (!M3Output.IsEmpty()) TickM3QA(DeltaSeconds);
+    if (!M4Output.IsEmpty()) TickM4QA(DeltaSeconds);
 #endif
 }
 
@@ -408,6 +424,8 @@ void ADarkerPlayerController::UpdateRun(float DeltaSeconds)
     {
         if (Instance->SettleRun(RunId, Result, Error))
         {
+            if (Result == EDarkerReturn::Victory)
+                DarkerAudio::Play(this, TEXT("Extraction_Success"), true);
             ClosePanel();
             Travel(EDarkerMap::Hideout);
             return;

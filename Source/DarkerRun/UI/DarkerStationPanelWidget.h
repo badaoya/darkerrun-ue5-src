@@ -1,11 +1,24 @@
 #pragma once
 
+#include "Components/Button.h"
 #include "UI/DarkerModalWidget.h"
 #include "DarkerStationPanelWidget.generated.h"
 
 enum class EHideoutStation : uint8;
 class UTextBlock;
-class UButton;
+class UVerticalBox;
+
+UCLASS()
+class UDarkerForgeButton : public UButton
+{
+    GENERATED_BODY()
+public:
+    void BindRecipe(FSimpleDelegate Action);
+
+private:
+    UFUNCTION() void Forge();
+    FSimpleDelegate RecipeAction;
+};
 
 UCLASS()
 class UDarkerStationPanelWidget : public UDarkerModalWidget
@@ -19,6 +32,10 @@ protected:
 
 private:
     void UpdateTier();
+    void BuildRecipes(UVerticalBox& Rows);
+    void ForgeItem(FName Product);
+    UFUNCTION() void ShowUpgrade();
+    UFUNCTION() void ShowForge();
     UFUNCTION() void PreviewOne();
     UFUNCTION() void PreviewTwo();
     UFUNCTION() void PreviewThree();
@@ -33,4 +50,13 @@ private:
     UPROPERTY() TObjectPtr<UButton> UpgradeButton;
     UPROPERTY() TObjectPtr<UButton> StarterButton;
     UPROPERTY() TObjectPtr<class UWidget> RealActions;
+    UPROPERTY() TObjectPtr<UWidget> UpgradePage;
+    UPROPERTY() TObjectPtr<UWidget> ForgePage;
+    UPROPERTY() TObjectPtr<UWidget> PageTabs;
+    UPROPERTY() TObjectPtr<UButton> UpgradeTab;
+    UPROPERTY() TObjectPtr<UButton> ForgeTab;
+    UPROPERTY() TObjectPtr<UTextBlock> ForgeMaterials;
+    UPROPERTY() TObjectPtr<UTextBlock> ForgeStatus;
+    UPROPERTY() TArray<TObjectPtr<UButton>> RecipeButtons;
+    UPROPERTY() TArray<TObjectPtr<UTextBlock>> RecipeAvailability;
 };

@@ -173,4 +173,5 @@ def main():
     ue.log("M3 ASSET IMPORT OK")
 
 
-main()
+if __name__ == "__main__":
+    main()

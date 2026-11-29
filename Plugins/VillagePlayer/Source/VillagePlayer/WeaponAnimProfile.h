@@ -29,6 +29,7 @@ class VILLAGEPLAYER_API UWeaponAnimProfile : public UDataAsset
 public:
     UPROPERTY(EditAnywhere, Category="Equipment") FName ItemId;
     UPROPERTY(EditAnywhere, Category="Equipment") bool bTwoHanded = false;
+    UPROPERTY(EditAnywhere, Category="Equipment") bool bAlignBetweenHands = false;
     UPROPERTY(EditAnywhere, Category="Equipment") TObjectPtr<UStaticMesh> Mesh;
     UPROPERTY(EditAnywhere, Category="Equipment") FTransform Grip = FTransform::Identity;
     UPROPERTY(EditAnywhere, Category="Equipment") FVector BladeBaseLocal = FVector::ZeroVector;

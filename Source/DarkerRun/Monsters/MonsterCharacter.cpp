@@ -36,6 +36,7 @@ void AMonsterCharacter::Initialize(UMonsterDefinition& InDefinition, FName InSpa
     MountWeapon(Definition->Weapon, Definition->bShield);
     WeaponTrace->DeflectedSeconds = Definition->DeflectedSeconds;
     Combat->Initialize(Definition->HP, Definition->Stamina, Definition->Poise);
+    Combat->MarkHostileNPC();
     Combat->OnCombatEvent.AddUObject(this, &AMonsterCharacter::OnMonsterCombatEvent);
     EnableCombatTarget();
     if (auto* AI = GetController()) GetMesh()->AddTickPrerequisiteActor(AI);

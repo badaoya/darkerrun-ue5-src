@@ -11,6 +11,8 @@ class DARKERRUN_API ADarkerGameMode : public AVillageGameMode
 public:
     ADarkerGameMode();
     void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+    void StartPlay() override;
+    AActor* ChoosePlayerStart_Implementation(AController* Player) override;
     void PrepareExpedition(const APawn& Pawn);
     void PrepareMonsters(const APawn& Pawn);
     bool PlaceCorpse(FName SpawnId, const FDarkerCorpseLoot& LootData);

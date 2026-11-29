@@ -19,6 +19,12 @@ USoundBase* LoadDuelSound(const TCHAR* Name)
     return LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/DuelAudio/%s.%s"), Name, Name));
 }
 
+UStaticMesh* PackWeapon(const TCHAR* Family, const TCHAR* Name)
+{
+    return LoadObject<UStaticMesh>(nullptr,
+        *FString::Printf(TEXT("/Game/YI_NPC/Meshes/%s_Shared/Weapons/%s.%s"), Family, Name, Name));
+}
+
 FWeaponAttack Attack(UAnimSequence* Clip, float Start, float End, USoundBase* Sound, float Transition = 0.f, float Close = 0.f)
 {
     FWeaponAttack Action;
@@ -34,12 +40,16 @@ FWeaponAttack Attack(UAnimSequence* Clip, float Start, float End, USoundBase* So
 
 UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
 {
-    const bool bAxe = Id == TEXT("t2_battle_axe");
-    if (!bAxe && Id != TEXT("t1_iron_sword"))
+    const bool bHammer = Id == TEXT("t3_runic_hammer");
+    const bool bAxe = Id == TEXT("t2_battle_axe") || bHammer;
+    const bool bSpear = Id == TEXT("t2_steel_spear");
+    const bool bSword = Id == TEXT("t1_iron_sword") || Id == TEXT("t2_engraved_sword") || Id == TEXT("t3_dwarf_sword");
+    const bool bHandAxe = Id == TEXT("t1_hand_axe");
+    if (!bAxe && !bSpear && !bSword && !bHandAxe)
         return nullptr;
     auto* Profile = NewObject<UWeaponAnimProfile>(Outer);
     Profile->ItemId = Id;
-    Profile->bTwoHanded = bAxe;
+    Profile->bTwoHanded = bAxe || bSpear;
     Profile->HitSound = LoadDuelSound(TEXT("guard_sword_hit"));
     if (bAxe)
     {
@@ -70,6 +80,47 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
         Profile->StaminaCost = 22.f;
         Profile->GuardCostMultiplier = 1.25f;
         Profile->BlockSound = LoadDuelSound(TEXT("two_block1"));
+        if (bHammer)
+        {
+            Profile->bAlignBetweenHands = true;
+            Profile->Mesh = PackWeapon(TEXT("Dwarf"), TEXT("SM_Dwarf_Hammer"));
+            Profile->Grip = FTransform(FRotator(0, 180, 0), FVector(0, 0, 28), FVector(1.65, 1.65, 3.05));
+            Profile->BladeBaseLocal = FVector(8, 0, 18);
+            Profile->BladeTipLocal = FVector(-9, 0, 22);
+            Profile->Damage = 48.f;
+            Profile->PoiseDamage = 70.f;
+        }
+    }
+    else if (bSpear)
+    {
+        const TCHAR* Family = TEXT("Spear");
+        Profile->bAlignBetweenHands = true;
+        Profile->Mesh = PackWeapon(TEXT("Human"), TEXT("SM_Spear"));
+        Profile->Grip = FTransform(FRotator(0, 180, 0), FVector(0, 0, 24), FVector(1.f));
+        Profile->BladeBaseLocal = FVector(0, 0, 92);
+        Profile->BladeTipLocal = FVector(0, 0, 115);
+        Profile->Idle = Motion(TEXT("AS_Spear_Stand_idle"), Family);
+        Profile->ArmedMove = Motion(TEXT("AS_Spear_Stand_runF"), Family);
+        Profile->CrouchIdle = Motion(TEXT("AS_Spear_crouch_idle"), Family);
+        Profile->Attacks = {
+            Attack(Motion(TEXT("AS_Spear_Stand_attack01"), Family), .705744f, .803872f, LoadDuelSound(TEXT("two_swing1")), 1.082413f, 1.153290f),
+            Attack(Motion(TEXT("AS_Spear_Stand_attack02"), Family), .747951f, .846259f, LoadDuelSound(TEXT("two_swing2")), 1.164792f, 1.253465f),
+            Attack(Motion(TEXT("AS_Spear_Stand_attack03"), Family), .824336f, .939367f, LoadDuelSound(TEXT("two_swing3"))),
+        };
+        Profile->GuardStart = Motion(TEXT("AS_Spear_guard_start"), Family);
+        Profile->GuardIdle = Motion(TEXT("AS_Spear_guard_idle"), Family);
+        Profile->GuardBlock = Motion(TEXT("AS_Spear_guard_block_medium"), Family);
+        Profile->GuardEnd = Motion(TEXT("AS_Spear_guard_end"), Family);
+        Profile->GuardCounter = Attack(Motion(TEXT("AS_Spear_GuardR_Attack01"), Family), .500033f, .709718f,
+            LoadDuelSound(TEXT("two_swing2")));
+        Profile->Deflected = Motion(TEXT("AS_Spear_Deflected"), Family);
+        Profile->Equip = Motion(TEXT("AS_Spear_Stand_equip"), Family);
+        Profile->Unequip = Motion(TEXT("AS_Spear_Stand_Unequip"), Family);
+        Profile->Damage = 39.f;
+        Profile->PoiseDamage = 36.f;
+        Profile->StaminaCost = 17.f;
+        Profile->GuardCostMultiplier = 1.2f;
+        Profile->BlockSound = LoadDuelSound(TEXT("two_block1"));
     }
     else
     {
@@ -99,6 +150,23 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
         Profile->ShieldEquip = Motion(TEXT("AS_HeaterShield_Stand_Equip"), TEXT("HeaterShield"));
         Profile->ShieldUnequip = Motion(TEXT("AS_HeaterShield_Stand_Unequip"), TEXT("HeaterShield"));
         Profile->BlockSound = LoadDuelSound(TEXT("shield_block1"));
+        if (Id == TEXT("t2_engraved_sword")) Profile->Damage = 36.f;
+        if (Id == TEXT("t3_dwarf_sword"))
+        {
+            Profile->Mesh = PackWeapon(TEXT("Dwarf"), TEXT("SM_Dwarf_Sword"));
+            Profile->Grip = FTransform(FRotator::ZeroRotator, FVector(0, 0, 22), FVector(1.f));
+            Profile->BladeBaseLocal = FVector(0, 0, -11);
+            Profile->BladeTipLocal = FVector(0, 0, 42);
+            Profile->Damage = 42.f;
+        }
+        if (bHandAxe)
+        {
+            Profile->Mesh = PackWeapon(TEXT("Human"), TEXT("SM_Axe"));
+            Profile->Grip = FTransform(FRotator(0, 180, 0), FVector(0, 0, 9), FVector(1.f));
+            Profile->BladeBaseLocal = FVector(-5, 0, 27);
+            Profile->BladeTipLocal = FVector(-14, 0, 46);
+            Profile->PoiseDamage = 36.f;
+        }
     }
     return Profile;
 }

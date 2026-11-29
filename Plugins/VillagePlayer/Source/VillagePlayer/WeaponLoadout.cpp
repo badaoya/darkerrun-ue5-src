@@ -28,6 +28,7 @@ void AVillagePlayerController::ApplyLoadout(FName MainHandItemId, FName OffHandI
     Fighter->SetWeaponGuard(false);
     Animation->Montage_Stop(.1f);
     auto* ShieldOnly = WeaponProfiles.FindRef(TEXT("t1_iron_sword")).Get();
+    if (!OffHandItemId.IsNone()) Fighter->MountShield(OffHandItemId);
     Fighter->MountWeapon(Next, !OffHandItemId.IsNone(), ShieldOnly);
     if (bShowSwitch)
     {

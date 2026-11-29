@@ -9,6 +9,7 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
+#include "Components/ScaleBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -28,8 +29,8 @@ struct FDestinationCard
 constexpr FDestinationCard Destinations[] = {
     {EDarkerMap::DepthsBelow, TEXT("幽暗地牢"), TEXT("T1 推荐"), TEXT("/Game/Hideout/UI/T_DepthsBelow.T_DepthsBelow")},
     {EDarkerMap::ChurchVillage, TEXT("山地教堂村庄"), TEXT("T2 推荐"), TEXT("/Game/Hideout/UI/T_ChurchVillage.T_ChurchVillage")},
-    {EDarkerMap::Multistory, TEXT("多层地牢"), TEXT("T2–T3"), nullptr},
-    {EDarkerMap::Prison, TEXT("暗黑监狱"), TEXT("T3 高危"), nullptr},
+    {EDarkerMap::Multistory, TEXT("多层地牢"), TEXT("T2–T3"), TEXT("/Game/Hideout/UI/T_Multistory.T_Multistory")},
+    {EDarkerMap::Prison, TEXT("暗黑监狱"), TEXT("T3 高危"), TEXT("/Game/Hideout/UI/T_Prison.T_Prison")},
 };
 }
 
@@ -65,16 +66,27 @@ void UDarkerExpeditionBoardWidget::NativeOnInitialized()
         CardSlot->SetPadding(FMargin(6));
 
         auto* Preview = WidgetTree->ConstructWidget<USizeBox>();
-        Preview->SetHeightOverride(Index < 2 ? 129.f : 83.f);
+        Preview->SetWidthOverride(391.f);
+        Preview->SetHeightOverride(219.f);
+        Preview->SetClipping(EWidgetClipping::ClipToBounds);
         if (Entry.Texture)
         {
             auto* Picture = WidgetTree->ConstructWidget<UImage>();
             // The editor import script creates these textures from GPU captures of the playable maps.
             if (auto* Texture = Cast<UTexture2D>(FSoftObjectPath(Entry.Texture).TryLoad()))
-                Picture->SetBrushFromTexture(Texture);
+            {
+#if WITH_EDITOR
+                Texture->BlockOnAnyAsyncBuild();
+#endif
+                Texture->WaitForStreaming();
+                Picture->SetBrushFromTexture(Texture, true);
+            }
             else
                 Picture->SetColorAndOpacity(FLinearColor(.06f, .055f, .05f));
-            Preview->AddChild(Picture);
+            auto* Framing = WidgetTree->ConstructWidget<UScaleBox>();
+            Framing->SetStretch(EStretch::ScaleToFill);
+            Framing->AddChild(Picture);
+            Preview->AddChild(Framing);
         }
         else
         {
@@ -104,6 +116,18 @@ void UDarkerExpeditionBoardWidget::NativeOnInitialized()
             VillageCard = Card;
             Card->OnClicked.AddDynamic(this, &UDarkerExpeditionBoardWidget::SelectVillage);
         }
+        else if (Entry.Map == EDarkerMap::Multistory)
+        {
+            Card->Rename(TEXT("MultistoryCard"));
+            MultistoryCard = Card;
+            Card->OnClicked.AddDynamic(this, &UDarkerExpeditionBoardWidget::SelectMultistory);
+        }
+        else
+        {
+            Card->Rename(TEXT("PrisonCard"));
+            PrisonCard = Card;
+            Card->OnClicked.AddDynamic(this, &UDarkerExpeditionBoardWidget::SelectPrison);
+        }
     }
 
     auto* Actions = WidgetTree->ConstructWidget<UHorizontalBox>();
@@ -127,10 +151,14 @@ void UDarkerExpeditionBoardWidget::Select(EDarkerMap Map)
     Selection = Map;
     DepthsCard->SetStyle(DarkerUI::ButtonStyle(false, Map == EDarkerMap::DepthsBelow));
     VillageCard->SetStyle(DarkerUI::ButtonStyle(false, Map == EDarkerMap::ChurchVillage));
+    MultistoryCard->SetStyle(DarkerUI::ButtonStyle(false, Map == EDarkerMap::Multistory));
+    PrisonCard->SetStyle(DarkerUI::ButtonStyle(false, Map == EDarkerMap::Prison));
     DepartButton->SetIsEnabled(true);
     UE_LOG(LogTemp, Display, TEXT("M1 selected %s"), *DarkerMaps::Package(Map).ToString());
 }
 
 void UDarkerExpeditionBoardWidget::SelectDepths() { Select(EDarkerMap::DepthsBelow); }
 void UDarkerExpeditionBoardWidget::SelectVillage() { Select(EDarkerMap::ChurchVillage); }
+void UDarkerExpeditionBoardWidget::SelectMultistory() { Select(EDarkerMap::Multistory); }
+void UDarkerExpeditionBoardWidget::SelectPrison() { Select(EDarkerMap::Prison); }
 void UDarkerExpeditionBoardWidget::Depart() { Controller()->Depart(Selection); }

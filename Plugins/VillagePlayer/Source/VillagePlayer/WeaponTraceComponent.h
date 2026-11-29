@@ -37,6 +37,7 @@ protected:
 
 private:
     void UpdateGuardShape();
+    void AlignBetweenHands();
     void SweepBlade(const FTransform& Previous, const FTransform& Current);
     bool ResolveContact(const FHitResult& Hit);
 

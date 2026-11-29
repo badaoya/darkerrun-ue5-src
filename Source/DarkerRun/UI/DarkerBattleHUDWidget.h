@@ -35,6 +35,7 @@ private:
     UPROPERTY() TObjectPtr<UTextBlock> ExitText;
     UPROPERTY() TObjectPtr<UTextBlock> PromptText;
     int32 LastHealth = INDEX_NONE;
+    int32 LastMaxHealth = INDEX_NONE;
     int32 LastStamina = INDEX_NONE;
     int32 LastTier = INDEX_NONE;
     FString LastEvent;

@@ -22,6 +22,16 @@ void UCombatAttributeComponent::RestoreLivingHealth(float Value)
         HP = FMath::Clamp(Value, 1.f, MaxHP);
 }
 
+void UCombatAttributeComponent::SetPlayerEquipment(float NewMaxHealth, float Damage, float PoiseDamage, float BlockCost,
+    bool bRefillHealth)
+{
+    MaxHP = FMath::Max(1.f, NewMaxHealth);
+    HP = bRefillHealth && HP > 0.f ? MaxHP : FMath::Min(HP, MaxHP);
+    AttackDamageMultiplier = Damage;
+    PoiseDamageMultiplier = PoiseDamage;
+    BlockCostMultiplier = BlockCost;
+}
+
 bool UCombatAttributeComponent::Spend(float Cost)
 {
     if (!CanAct() || Stamina < Cost)
@@ -44,7 +54,7 @@ void UCombatAttributeComponent::ReceiveBodyHit(float Damage, float PoiseDamage)
 
 void UCombatAttributeComponent::ReceiveGuardHit(float StaminaCost, float PoiseDamage)
 {
-    Stamina = FMath::Max(0.f, Stamina - StaminaCost);
+    Stamina = FMath::Max(0.f, Stamina - ScaleGuardCost(StaminaCost));
     Poise = FMath::Max(0.f, Poise - PoiseDamage);
     RecoveryDelay = .75f;
     if (Stamina <= 0.f || Poise <= 0.f) BreakGuard();

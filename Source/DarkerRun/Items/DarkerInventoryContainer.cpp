@@ -218,22 +218,23 @@ bool FDarkerInventoryState::QuickMove(EDarkerContainer From, EDarkerContainer To
     auto& Destination = Candidate.Get(To);
     const auto* Entry = Source.Find(Id);
     const auto* Definition = Entry ? DarkerItems::Find(Entry->Item.ItemId) : nullptr;
-    if (From != To && To == EDarkerContainer::Equipment && Definition && Definition->EquipSlot == EDarkerEquipSlot::MainHand)
+    if (From != To && To == EDarkerContainer::Equipment && Definition && Definition->EquipSlot != EDarkerEquipSlot::None)
     {
-        const FDarkerItemInstance NewWeapon = Entry->Item;
+        const FDarkerItemInstance NewEquipment = Entry->Item;
         Source.Entries.RemoveAt(Entry - Source.Entries.GetData());
-        if (const auto* Existing = Destination.At({0, 0}))
+        const FIntPoint EquipCell(static_cast<int32>(Definition->EquipSlot) - 1, 0);
+        if (const auto* Existing = Destination.At(EquipCell))
         {
             if (!Source.Insert(Existing->Item))
             {
-                Error = TEXT("没有足够空间放下原来的武器。");
+                Error = TEXT("没有足够空间放下原来的装备。");
                 return false;
             }
             Destination.Entries.RemoveAt(Existing - Destination.Entries.GetData());
         }
-        if (!Destination.Insert(NewWeapon))
+        if (!Destination.Insert(NewEquipment))
         {
-            Error = TEXT("主手装备槽不可用。");
+            Error = TEXT("装备槽不可用。");
             return false;
         }
         ++Source.Version;

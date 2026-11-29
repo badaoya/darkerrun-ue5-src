@@ -16,6 +16,10 @@ class VILLAGEPLAYER_API UCombatAttributeComponent : public UActorComponent
 public:
     UCombatAttributeComponent();
     void Initialize(float Health, float Stamina, float Poise);
+    void SetPlayerEquipment(float NewMaxHealth, float Damage, float PoiseDamage, float BlockCost, bool bRefillHealth);
+    float ScaleAttackDamage(float Damage) const { return Damage * AttackDamageMultiplier; }
+    float ScalePoiseDamage(float Damage) const { return Damage * PoiseDamageMultiplier; }
+    float ScaleGuardCost(float Cost) const { return Cost * BlockCostMultiplier; }
     void RestoreLivingHealth(float Value);
     bool Spend(float Cost);
     void ReceiveBodyHit(float Damage, float PoiseDamage);
@@ -26,6 +30,8 @@ public:
     bool IsFrozen() const { return HitstopEndsAt > 0.; }
     bool CanAct() const { return HP > 0.f && LockRemaining <= 0.f && !IsFrozen(); }
     void SetBusy(bool bInAction) { bBusy = bInAction; }
+    void MarkHostileNPC() { bHostileNPC = true; }
+    bool IsHostileNPC() const { return bHostileNPC; }
     void SetGuarding(bool bInGuard) { bGuarding = bInGuard; }
     bool IsGuarding() const { return bGuarding; }
     float GetHP() const { return HP; }
@@ -45,11 +51,12 @@ private:
     void BreakGuard();
 
     float HP = 100.f, MaxHP = 100.f;
+    float AttackDamageMultiplier = 1.f, PoiseDamageMultiplier = 1.f, BlockCostMultiplier = 1.f;
     float Stamina = 100.f, MaxStamina = 100.f;
     float Poise = 100.f, MaxPoise = 100.f;
     float RecoveryDelay = 0.f, LockRemaining = 0.f, EventRemaining = 0.f;
     double HitstopEndsAt = 0.;
     float PreHitstopDilation = 1.f, PreHitstopMeshRate = 1.f;
-    bool bBusy = false, bGuarding = false;
+    bool bBusy = false, bGuarding = false, bHostileNPC = false;
     EWeaponCombatEvent LastEvent = EWeaponCombatEvent::None;
 };

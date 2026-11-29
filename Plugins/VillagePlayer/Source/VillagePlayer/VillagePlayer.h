@@ -43,6 +43,7 @@ public:
     bool HasOffHand() const { return bHasOffHand; }
     UWeaponAnimProfile* GetWeaponProfile() const { return WeaponProfile; }
     void MountWeapon(UWeaponAnimProfile* Profile, bool bOffHand, UWeaponAnimProfile* ShieldOnly = nullptr);
+    void MountShield(FName ItemId);
     UAnimMontage* PlayWeaponAction(UAnimSequence* Clip, float Rate = 1.f, float BlendIn = .16f, float BlendOut = .20f,
         UAnimSequence* OffhandClip = nullptr);
     UAnimMontage* StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale = 1.f, float DamageScale = 1.f);
@@ -51,6 +52,7 @@ public:
     void SetDeathPose();
 protected:
     void BeginPlay() override;
+    void ConfigureCombatBody(FName Bone, FVector Extents, FVector Offset);
 private:
     void ReactToCombat(EWeaponCombatEvent Event);
     UPROPERTY() TObjectPtr<UBoxComponent> TorsoTarget;

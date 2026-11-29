@@ -1,6 +1,8 @@
 #include "Core/DarkerGameInstance.h"
 #include "Core/DarkerSaveGame.h"
 #include "Extraction/DarkerSaveSlots.h"
+#include "Game/DarkerAudio.h"
+#include "Items/DarkerCraftingCatalog.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
@@ -33,7 +35,8 @@ EDarkerMap DarkerMaps::Identify(const FString& PackageName)
 
 bool DarkerMaps::IsOpen(EDarkerMap Map)
 {
-    return Map == EDarkerMap::DepthsBelow || Map == EDarkerMap::ChurchVillage;
+    return Map == EDarkerMap::DepthsBelow || Map == EDarkerMap::ChurchVillage
+        || Map == EDarkerMap::Multistory || Map == EDarkerMap::Prison;
 }
 
 void UDarkerGameInstance::Init()
@@ -44,14 +47,18 @@ void UDarkerGameInstance::Init()
     bLegacyQA = FParse::Param(Command, TEXT("DarkerM1QA"));
     const bool bM2QA = FParse::Param(Command, TEXT("DarkerM2QA"));
     const bool bM3QA = FParse::Param(Command, TEXT("DarkerM3QA"));
-    if (bM2QA || bM3QA)
+    const bool bM4QA = FParse::Param(Command, TEXT("DarkerM4QA"));
+    if (bM2QA || bM3QA || bM4QA)
     {
         // A QA launch may never fall through to the production save directory.
         FString Profile;
-        if (FParse::Value(Command, bM3QA ? TEXT("M3Profile=") : TEXT("M2Profile="), Profile)
-            && FPaths::GetCleanFilename(Profile) == Profile && Profile.StartsWith(bM3QA ? TEXT("m3-") : TEXT("m2-"))
+        const TCHAR* ProfileArgument = bM4QA ? TEXT("M4Profile=") : (bM3QA ? TEXT("M3Profile=") : TEXT("M2Profile="));
+        const TCHAR* Prefix = bM4QA ? TEXT("m4-") : (bM3QA ? TEXT("m3-") : TEXT("m2-"));
+        if (FParse::Value(Command, ProfileArgument, Profile)
+            && FPaths::GetCleanFilename(Profile) == Profile && Profile.StartsWith(Prefix)
             && FPaths::MakeValidFileName(Profile) == Profile)
-            SaveDirectory = FPaths::ProjectDir() / (bM3QA ? TEXT("Saved/M3/Profiles") : TEXT("Saved/M2/Profiles")) / Profile;
+            SaveDirectory = FPaths::ProjectDir()
+                / (bM4QA ? TEXT("Saved/M4/Profiles") : (bM3QA ? TEXT("Saved/M3/Profiles") : TEXT("Saved/M2/Profiles"))) / Profile;
         else
             bTransient = true;
     }
@@ -113,6 +120,8 @@ bool UDarkerGameInstance::Commit(UDarkerSaveGame* Candidate, FString& Error)
         return false;
     }
     Candidate->UpdateStatistics();
+    if (Candidate->ActiveRun.IsActive())
+        Candidate->ActiveRun.Health = FMath::Min(Candidate->ActiveRun.Health, Candidate->PlayerMaxHealth());
     Candidate->Generation = Progress->Generation + 1;
     Candidate->Revision = FGuid::NewGuid();
     if (!Candidate->Validate() || (!bTransient
@@ -163,8 +172,16 @@ bool UDarkerGameInstance::BeginRun(EDarkerMap Map, FString& Error)
     Candidate->ActiveRun.RunId = FGuid::NewGuid();
     Candidate->ActiveRun.Map = Map;
     Candidate->ActiveRun.Before = Candidate->Inventory;
-    Candidate->ActiveRun.Health = 100;
+    Candidate->ActiveRun.Health = Candidate->PlayerMaxHealth();
     Candidate->Inventory.SeedLoot();
+    if (Map == EDarkerMap::Multistory || Map == EDarkerMap::Prison)
+    {
+        auto& Chest = Candidate->Inventory.Loot;
+        Chest.Entries.Reset();
+        Chest.Insert(DarkerItems::Create(TEXT("reliquary_silver")));
+        Chest.Insert(DarkerItems::Create(TEXT("cons_bandage"), Map == EDarkerMap::Prison ? 3 : 2));
+        Chest.Insert(DarkerItems::Create(TEXT("mat_iron_ore"), Map == EDarkerMap::Prison ? 3 : 2));
+    }
     return Commit(Candidate, Error);
 }
 
@@ -257,7 +274,7 @@ bool UDarkerGameInstance::AcknowledgeReceipt(FString& Error)
 
 bool UDarkerGameInstance::RecordHealth(int32 Health, FString& Error)
 {
-    if (!IsExpedition() || Health < 1 || Health > 100)
+    if (!IsExpedition() || Health < 1 || Health > Progress->PlayerMaxHealth())
         return false;
     if (Health == Progress->ActiveRun.Health)
         return true;
@@ -269,7 +286,7 @@ bool UDarkerGameInstance::RecordHealth(int32 Health, FString& Error)
 bool UDarkerGameInstance::UseBandage(EDarkerContainer From, FGuid Id, int32 Health, FString& Error)
 {
     if (!IsExpedition() || (From != EDarkerContainer::Backpack && From != EDarkerContainer::Pouch)
-        || Health <= 0 || Health >= 100)
+        || Health <= 0 || Health >= Progress->PlayerMaxHealth())
     {
         Error = TEXT("仅可在探险中受伤且存活时使用绷带。");
         return false;
@@ -286,7 +303,7 @@ bool UDarkerGameInstance::UseBandage(EDarkerContainer From, FGuid Id, int32 Heal
     if (--Container.Entries[Index].Item.StackCount == 0)
         Container.Entries.RemoveAt(Index);
     ++Container.Version;
-    Candidate->ActiveRun.Health = FMath::Min(100, Health + 30);
+    Candidate->ActiveRun.Health = FMath::Min(Candidate->PlayerMaxHealth(), Health + 30);
     return Commit(Candidate, Error);
 }
 
@@ -349,7 +366,11 @@ bool UDarkerGameInstance::OpenReliquary(EDarkerContainer From, FGuid Id, FString
         return false;
     }
     auto* Candidate = CopyProgress();
-    return Candidate->Inventory.ResolveReliquary(From, Id, IsExpedition(), IsExpedition(), Error) && Commit(Candidate, Error);
+    const bool bField = IsExpedition();
+    if (!Candidate->Inventory.ResolveReliquary(From, Id, bField, bField, Error) || !Commit(Candidate, Error))
+        return false;
+    DarkerAudio::Play(this, bField ? TEXT("Reliquary_Break") : TEXT("Reliquary_Open"));
+    return true;
 }
 
 bool UDarkerGameInstance::ClaimStarter(FString& Error)
@@ -374,8 +395,43 @@ bool UDarkerGameInstance::UpgradeHideout(FString& Error)
     if (!Candidate->ApplyHideoutUpgrade(Error) || !Commit(Candidate, Error))
         return false;
     PreviewTier = 0;
+    DarkerAudio::Play(this, TEXT("Camp_Upgrade"));
     return true;
 }
+
+bool UDarkerGameInstance::ForgeItem(FName Product, FString& Error)
+{
+    if (CurrentMap != EDarkerMap::Hideout || Progress->ActiveRun.IsActive())
+    {
+        Error = TEXT("请在营地打造装备。");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    if (!DarkerCrafting::Forge(Candidate->Inventory, Candidate->HideoutTier, Product, Error) || !Commit(Candidate, Error))
+        return false;
+    DarkerAudio::Play(this, TEXT("Forge_Hit"));
+    return true;
+}
+
+#if !UE_BUILD_SHIPPING
+bool UDarkerGameInstance::SeedM4QA(FString& Error)
+{
+    if (!FParse::Param(FCommandLine::Get(), TEXT("DarkerM4QA")) || CurrentMap != EDarkerMap::Hideout
+        || Progress->ActiveRun.IsActive() || Progress->Generation > 1)
+        return false;
+    auto* Candidate = CopyProgress();
+    auto& Stash = Candidate->Inventory.Stash;
+    for (const auto& Material : TArray<FDarkerItemYield>{{TEXT("currency_gold"), 950}, {TEXT("currency_gold"), 950},
+        {TEXT("sigil_hearth"), 8}, {TEXT("sigil_ward"), 5}, {TEXT("mat_iron_ore"), 20},
+        {TEXT("mat_iron_ore"), 20}, {TEXT("mat_iron_ore"), 20}, {TEXT("mat_iron_ore"), 20}})
+        if (!Stash.Insert(DarkerItems::Create(Material.ItemId, Material.Count))) return false;
+    Candidate->Inventory.Backpack.Insert(DarkerItems::Create(TEXT("cons_bandage"), 5));
+    Candidate->Inventory.Backpack.Insert(DarkerItems::Create(TEXT("cons_bandage"), 5));
+    ++Stash.Version;
+    ++Candidate->Inventory.Backpack.Version;
+    return Commit(Candidate, Error);
+}
+#endif
 
 #if WITH_DEV_AUTOMATION_TESTS
 void UDarkerGameInstance::InitTransientForTest()

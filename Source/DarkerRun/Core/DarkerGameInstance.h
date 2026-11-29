@@ -44,6 +44,10 @@ public:
     bool OpenReliquary(EDarkerContainer From, FGuid Id, FString& Error);
     bool ClaimStarter(FString& Error);
     bool UpgradeHideout(FString& Error);
+    bool ForgeItem(FName Product, FString& Error);
+#if !UE_BUILD_SHIPPING
+    bool SeedM4QA(FString& Error);
+#endif
 #if WITH_DEV_AUTOMATION_TESTS
     void InitTransientForTest();
     UDarkerSaveGame* GetMutableProgressForTest() { return Progress; }

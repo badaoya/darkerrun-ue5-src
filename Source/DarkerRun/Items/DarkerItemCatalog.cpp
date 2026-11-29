@@ -31,6 +31,15 @@ TMap<FName, FDarkerItemDefinition> MakeCatalog()
     Add(TEXT("t2_battle_axe"), TEXT("双刃战斧"), TEXT("双手武器。装备时收起副手盾。"), {2,4}, 5.2f, 1, C::Weapon, R::Uncommon, 90, E::MainHand).bTwoHanded = true;
     Add(TEXT("t1_round_shield"), TEXT("铁箍木盾"), TEXT("铁箍固定的木盾，可格挡正面来袭。"), {2,2}, 2.5f, 1, C::Shield, R::Common, 25, E::OffHand);
     Add(TEXT("t1_cloth_tunic"), TEXT("粗布护衣"), TEXT("厚布与皮扣缝成的轻便护衣。"), {2,2}, 1.5f, 1, C::Armor, R::Common, 18, E::Armor);
+    Add(TEXT("t1_hand_axe"), TEXT("单手铁斧"), TEXT("短柄铁斧，适合与盾搭配。"), {2,2}, 2.3f, 1, C::Weapon, R::Common, 34, E::MainHand);
+    Add(TEXT("t2_engraved_sword"), TEXT("雕花精钢剑"), TEXT("精钢剑刃比铁制武装剑更锋利。"), {1,3}, 2.1f, 1, C::Weapon, R::Uncommon, 88, E::MainHand);
+    Add(TEXT("t2_steel_spear"), TEXT("精钢长矛"), TEXT("双手长矛，可从更远处刺击。"), {1,4}, 3.3f, 1, C::Weapon, R::Uncommon, 90, E::MainHand).bTwoHanded = true;
+    Add(TEXT("t2_steel_shield"), TEXT("精钢尖底盾"), TEXT("精钢盾面可遮护胸腹。"), {2,3}, 3.6f, 1, C::Shield, R::Uncommon, 74, E::OffHand);
+    Add(TEXT("t2_chain_hauberk"), TEXT("精钢链甲"), TEXT("穿戴时最大生命 +10。"), {2,3}, 4.5f, 1, C::Armor, R::Uncommon, 72, E::Armor);
+    Add(TEXT("t3_dwarf_sword"), TEXT("铭纹矮人雕花剑"), TEXT("以炉火铭纹强化的单手剑。"), {1,3}, 2.8f, 1, C::Weapon, R::Epic, 165, E::MainHand);
+    Add(TEXT("t3_runic_hammer"), TEXT("铭纹符文战锤"), TEXT("以炉火铭纹强化的双手战锤。"), {2,4}, 6.4f, 1, C::Weapon, R::Epic, 168, E::MainHand).bTwoHanded = true;
+    Add(TEXT("t3_plank_shield"), TEXT("铭纹巨型重盾"), TEXT("以守护铭纹强化的厚盾。"), {3,3}, 5.5f, 1, C::Shield, R::Epic, 145, E::OffHand);
+    Add(TEXT("t3_lord_plate"), TEXT("铭纹领主板甲"), TEXT("以守护铭纹强化的领主板甲。"), {3,3}, 7.f, 1, C::Armor, R::Epic, 140, E::Armor);
     auto& Iron = Add(TEXT("reliquary_iron"), TEXT("铁封匣"), TEXT("旧铁封印下藏着炉火铭纹。"), {2,2}, 4.f, 1, C::Reliquary, R::Rare, 125);
     Iron.FieldBreakOutputs = {{TEXT("mat_iron_ore"), 2}, {TEXT("currency_gold"), 35}};
     Iron.HideoutOpenOutputs = {{TEXT("sigil_hearth"), 1}, {TEXT("treasure_silver_chalice"), 1}};
@@ -43,6 +52,7 @@ TMap<FName, FDarkerItemDefinition> MakeCatalog()
     Add(TEXT("currency_gold"), TEXT("旧朝金币"), TEXT("在营地用于设施升级的金币。"), {1,1}, .01f, 999, C::Currency, R::Uncommon, 1);
     Add(TEXT("cons_bandage"), TEXT("亚麻绷带"), TEXT("探险中右键使用或按 4，恢复 30 点生命。"), {1,1}, .2f, 5, C::Consumable, R::Common, 8);
     Add(TEXT("treasure_silver_chalice"), TEXT("圣堂银杯"), TEXT("旧圣堂的银制礼器，可装入安全袋。"), {1,2}, 1.2f, 1, C::Treasure, R::Rare, 90);
+    Add(TEXT("treasure_troll_trophy"), TEXT("巨魔断牙"), TEXT("洞穴巨魔的战利品。"), {2,2}, 3.f, 1, C::Treasure, R::Epic, 450);
     return Catalog;
 }
 }
