@@ -1,0 +1,24 @@
+# Unreal-generated outputs and local assets
+/Binaries/
+/Intermediate/
+/DerivedDataCache/
+/Saved/
+/Content/
+/Plugins/*/Binaries/
+/Plugins/*/Intermediate/
+/Plugins/*/DerivedDataCache/
+/Plugins/*/Saved/
+/Plugins/*/Content/
+
+# Local QA evidence
+/QA/
+
+# Local IDE and Python files
+*.sln
+*.suo
+*.VC.db
+/.vs/
+/.idea/
+/.vscode/
+__pycache__/
+*.pyc
