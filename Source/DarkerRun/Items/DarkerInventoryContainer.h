@@ -56,6 +56,7 @@ struct FDarkerInventoryState
     bool ResolveReliquary(EDarkerContainer From, FGuid Id, bool bFieldBreak, bool bExpedition, FString& Error);
     bool IsValid(FIntPoint PouchDimensions) const;
     bool HasMainHand() const;
+    bool HasOffHand() const;
     float CarriedWeight() const;
     float SlowdownPercent() const;
     int32 CountOwned(FName Id) const;

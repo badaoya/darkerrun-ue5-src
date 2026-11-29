@@ -321,6 +321,11 @@ bool UDarkerGameInstance::OpenReliquary(EDarkerContainer From, FGuid Id, FString
         Error = TEXT("当前无法操作这个封匣。");
         return false;
     }
+    if (!IsExpedition() && Progress->ActiveRun.IsActive())
+    {
+        Error = TEXT("当前战局尚未结算，无法在营地开启封匣。");
+        return false;
+    }
     auto* Candidate = CopyProgress();
     return Candidate->Inventory.ResolveReliquary(From, Id, IsExpedition(), IsExpedition(), Error) && Commit(Candidate, Error);
 }
@@ -338,7 +343,7 @@ bool UDarkerGameInstance::ClaimStarter(FString& Error)
 
 bool UDarkerGameInstance::UpgradeHideout(FString& Error)
 {
-    if (CurrentMap != EDarkerMap::Hideout)
+    if (CurrentMap != EDarkerMap::Hideout || Progress->ActiveRun.IsActive())
     {
         Error = TEXT("当前无法升级营地。");
         return false;
@@ -349,3 +354,14 @@ bool UDarkerGameInstance::UpgradeHideout(FString& Error)
     PreviewTier = 0;
     return true;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+void UDarkerGameInstance::InitTransientForTest()
+{
+    bTransient = true;
+    bCanWriteProgress = true;
+    Progress = NewObject<UDarkerSaveGame>(this);
+    Progress->InitializeInventoryFromLegacy();
+    CurrentMap = EDarkerMap::Hideout;
+}
+#endif

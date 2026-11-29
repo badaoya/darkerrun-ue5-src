@@ -300,6 +300,16 @@ bool FDarkerInventoryState::HasMainHand() const
     return false;
 }
 
+bool FDarkerInventoryState::HasOffHand() const
+{
+    for (const auto Kind : {EDarkerContainer::Equipment, EDarkerContainer::Stash, EDarkerContainer::Backpack, EDarkerContainer::Pouch})
+        for (const auto& Entry : Get(Kind).Entries)
+            if (const auto* Definition = DarkerItems::Find(Entry.Item.ItemId);
+                Definition && Definition->EquipSlot == EDarkerEquipSlot::OffHand)
+                return true;
+    return false;
+}
+
 float FDarkerInventoryState::CarriedWeight() const { return Equipment.Weight() + Backpack.Weight() + Pouch.Weight(); }
 float FDarkerInventoryState::SlowdownPercent() const { return FMath::Clamp(CarriedWeight() - 12.f, 0.f, 12.f); }
 
@@ -318,13 +328,19 @@ int32 FDarkerInventoryState::ConsumeOwned(FName Id, int32 Count)
 
 bool FDarkerInventoryState::AddStarter(FString& Error)
 {
-    if (HasMainHand())
+    const bool bNeedSword = !HasMainHand();
+    const bool bNeedShield = !HasOffHand();
+    if (!bNeedSword)
     {
         Error = TEXT("已有主手武器，无法再次领取保底装备。");
         return false;
     }
     FDarkerInventoryState Candidate = *this;
-    for (const FName Id : {FName(TEXT("t1_iron_sword")), FName(TEXT("t1_round_shield"))})
+    TArray<FName> Missing;
+    Missing.Add(TEXT("t1_iron_sword"));
+    if (bNeedShield)
+        Missing.Add(TEXT("t1_round_shield"));
+    for (const FName Id : Missing)
     {
         const auto Item = DarkerItems::Create(Id);
         if (Candidate.Equipment.Insert(Item))

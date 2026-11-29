@@ -1,4 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Core/DarkerGameInstance.h"
 #include "Core/DarkerSaveGame.h"
 #include "Extraction/DarkerSaveSlots.h"
 #include "Items/DarkerInventoryContainer.h"
@@ -153,6 +154,38 @@ bool FDarkerCampUpgradeTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Gold after Lv3"), Save->Gold, 0);
     TestEqual(TEXT("Sigils after Lv3"), Save->Sigils, 0);
     TestNotNull(TEXT("Upgrades retain protected item's GUID"), Save->Inventory.Pouch.Find(Chalice.InstanceId));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDarkerStarterAndGuardTest, "DarkerRun.M2.StarterAndActiveRunGuards",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FDarkerStarterAndGuardTest::RunTest(const FString& Parameters)
+{
+    FDarkerInventoryState State;
+    const auto StashedShield = DarkerItems::Create(TEXT("t1_round_shield"));
+    TestTrue(TEXT("Fixture: shield kept in stash while sword was lost"), State.Stash.Insert(StashedShield));
+    FString Error;
+    TestTrue(TEXT("AddStarter grants missing sword without duplicating stashed shield"), State.AddStarter(Error));
+    TestEqual(TEXT("Exactly one starter sword granted"), State.CountOwned(TEXT("t1_iron_sword")), 1);
+    TestEqual(TEXT("Stashed shield is not duplicated"), State.CountOwned(TEXT("t1_round_shield")), 1);
+    TestNotNull(TEXT("Original stashed shield GUID preserved"), State.Stash.Find(StashedShield.InstanceId));
+    TestFalse(TEXT("Repeated AddStarter is rejected once main hand exists"), State.AddStarter(Error));
+
+    auto* GameInstance = NewObject<UDarkerGameInstance>();
+    GameInstance->InitTransientForTest();
+    GameInstance->EnterMap(EDarkerMap::Hideout);
+    const auto Reliquary = DarkerItems::Create(TEXT("reliquary_iron"));
+    auto* MutableSave = GameInstance->GetMutableProgressForTest();
+    TestTrue(TEXT("Fixture: insert iron reliquary in backpack"), MutableSave->Inventory.Backpack.Insert(Reliquary));
+    MutableSave->ActiveRun.RunId = FGuid::NewGuid();
+    MutableSave->ActiveRun.Map = EDarkerMap::DepthsBelow;
+    TestFalse(TEXT("Hideout OpenReliquary is blocked while an active run is unsettled"),
+        GameInstance->OpenReliquary(EDarkerContainer::Backpack, Reliquary.InstanceId, Error));
+    TestNotNull(TEXT("Blocked reliquary stays untouched in backpack"),
+        GameInstance->GetProgress().Inventory.Backpack.Find(Reliquary.InstanceId));
+    TestEqual(TEXT("No sigil granted while active run is unsettled"),
+        GameInstance->GetProgress().Inventory.CountOwned(TEXT("sigil_hearth")), 0);
     return true;
 }
 #endif

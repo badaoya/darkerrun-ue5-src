@@ -75,7 +75,7 @@ FButtonStyle ButtonStyle(bool bPrimary, bool bSelected)
         .SetNormal(FSlateRoundedBoxBrush(Base, 3.f, bSelected ? Ink : Gold, bSelected ? 2.f : 1.5f))
         .SetHovered(FSlateRoundedBoxBrush(Hover, 3.f, Ink, 2.f))
         .SetPressed(FSlateRoundedBoxBrush(Base * .75f, 3.f, Gold, 2.f))
-        .SetDisabled(FSlateRoundedBoxBrush(Dark, 3.f, Muted * .42f, 1.5f))
+        .SetDisabled(FSlateRoundedBoxBrush(bPrimary ? FLinearColor(.26f, .21f, .14f, .85f) : Dark, 3.f, Muted * .55f, 1.5f))
         .SetNormalPadding(FMargin(1)).SetPressedPadding(FMargin(1));
 }
 
