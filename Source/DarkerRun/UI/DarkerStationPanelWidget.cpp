@@ -27,6 +27,7 @@ void UDarkerStationPanelWidget::NativeOnInitialized()
     Details = DarkerUI::Text(*WidgetTree, TEXT(""), 16, DarkerUI::Ink);
     Info->AddChildToVerticalBox(Details)->SetPadding(FMargin(0, 9, 0, 0));
 
+#if !UE_BUILD_SHIPPING
     Rows->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree, TEXT("开发预览 · 仅当前营地"), 14, DarkerUI::Muted))
         ->SetPadding(FMargin(0, 15, 0, 7));
     auto* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>();
@@ -41,6 +42,7 @@ void UDarkerStationPanelWidget::NativeOnInitialized()
     Three->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::PreviewThree);
     for (auto* Item : {One, Two, Three})
         Buttons->AddChildToHorizontalBox(Item)->SetPadding(FMargin(0, 0, 9, 0));
+#endif
 
     auto* CloseButton = DarkerUI::Button(*WidgetTree, TEXT("关闭 (Esc)"));
     CloseButton->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::Close);

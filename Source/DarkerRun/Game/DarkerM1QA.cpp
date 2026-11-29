@@ -19,6 +19,7 @@ namespace
 {
 int32 HideoutVisits = 0;
 FVector OriginalStart;
+float OriginalYaw = 0.f;
 bool bSawDungeon = false;
 bool bSawVillage = false;
 
@@ -303,8 +304,8 @@ void ADarkerPlayerController::TickM1QA(float DeltaSeconds)
         if (QAStep == 1)
         {
             OriginalStart = Position;
-            const float OldYaw = GetControlRotation().Yaw;
-            SetControlRotation(FRotator(0, OldYaw, 0));
+            OriginalYaw = GetControlRotation().Yaw;
+            SetControlRotation(FRotator(0, OriginalYaw, 0));
             FInputKeyParams Axis;
             Axis.Key = EKeys::MouseX;
             Axis.Event = IE_Axis;
@@ -318,15 +319,16 @@ void ADarkerPlayerController::TickM1QA(float DeltaSeconds)
         else if (QAStep == 2 && QAElapsed > .75f)
         {
             Key(EKeys::W, false);
+            const float YawDelta = FMath::Abs(FRotator::NormalizeAxis(GetControlRotation().Yaw - OriginalYaw));
             if (bShowMouseCursor || IsMoveInputIgnored() || IsLookInputIgnored()
                 || FVector::Dist2D(OriginalStart, Position) < 45.f
-                || FMath::Abs(FRotator::NormalizeAxis(GetControlRotation().Yaw)) < 2.f)
+                || YawDelta < 2.f)
             {
                 Fail(TEXT("movement or mouse look did not resume after village return"));
                 return;
             }
-            UE_LOG(LogTemp, Display, TEXT("M1 QA return controls moved %.1f cm, yaw %.1f"),
-                FVector::Dist2D(OriginalStart, Position), GetControlRotation().Yaw);
+            UE_LOG(LogTemp, Display, TEXT("M1 QA return controls moved %.1f cm, yaw %.1f -> %.1f (delta %.1f)"),
+                FVector::Dist2D(OriginalStart, Position), OriginalYaw, GetControlRotation().Yaw, YawDelta);
             Next();
         }
         else if (QAStep >= 3)
