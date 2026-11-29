@@ -2,12 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Engine/GameInstance.h"
+#include "Extraction/DarkerRunTypes.h"
 #include "DarkerGameInstance.generated.h"
 
 class UDarkerSaveGame;
-
-enum class EDarkerMap : uint8 { Hideout, DepthsBelow, ChurchVillage, Multistory, Prison, Unknown };
-enum class EDarkerReturn : uint8 { None, Victory, Defeat };
 
 namespace DarkerMaps
 {
@@ -22,8 +20,6 @@ class DARKERRUN_API UDarkerGameInstance : public UGameInstance
     GENERATED_BODY()
 public:
     void Init() override;
-    void Shutdown() override;
-    bool SaveProgress();
     int32 GetHideoutTier() const;
     int32 GetSavedHideoutTier() const;
     FIntPoint GetSafePouchDimensions() const;
@@ -31,12 +27,33 @@ public:
     EDarkerMap GetCurrentMap() const { return CurrentMap; }
     EDarkerReturn GetReturnResult() const { return ReturnResult; }
     void EnterMap(EDarkerMap Map);
-    void SetReturnResult(EDarkerReturn Result) { ReturnResult = Result; }
+    void SetReturnResult(EDarkerReturn Result) { ReturnResult = LegacyReturnResult = Result; }
+    const UDarkerSaveGame& GetProgress() const { return *Progress; }
+    const FDarkerInventoryState& GetInventory() const;
+    bool IsLegacyQA() const { return bLegacyQA; }
+    bool IsExpedition() const;
+    bool BeginRun(EDarkerMap Map, FString& Error);
+    bool SettleRun(FGuid Id, EDarkerReturn Result, FString& Error);
+    bool AcknowledgeReceipt(FString& Error);
+    bool RecordHealth(int32 Health, FString& Error);
+    bool UseBandage(EDarkerContainer From, FGuid Id, int32 Health, FString& Error);
+    bool MoveItem(EDarkerContainer From, EDarkerContainer To, FGuid Id, FIntPoint Cell, bool bRotated, FString& Error);
+    bool QuickMove(EDarkerContainer From, EDarkerContainer To, FGuid Id, FString& Error);
+    bool OpenReliquary(EDarkerContainer From, FGuid Id, FString& Error);
+    bool ClaimStarter(FString& Error);
+    bool UpgradeHideout(FString& Error);
 
 private:
+    UDarkerSaveGame* CopyProgress();
+    bool Commit(UDarkerSaveGame* Candidate, FString& Error);
+    bool CanAccess(EDarkerContainer Kind) const;
     UPROPERTY() TObjectPtr<UDarkerSaveGame> Progress;
+    FString SaveDirectory;
     EDarkerMap CurrentMap = EDarkerMap::Unknown;
     EDarkerReturn ReturnResult = EDarkerReturn::None;
+    EDarkerReturn LegacyReturnResult = EDarkerReturn::None;
     int32 PreviewTier = 0;
     bool bCanWriteProgress = false;
+    bool bTransient = false;
+    bool bLegacyQA = false;
 };

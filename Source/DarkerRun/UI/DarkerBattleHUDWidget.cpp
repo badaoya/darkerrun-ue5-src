@@ -79,6 +79,16 @@ void UDarkerBattleHUDWidget::NativeOnInitialized()
     PromptPanel->AddChild(PromptText);
     PromptPanel->SetVisibility(ESlateVisibility::Collapsed);
     Dock(PromptPanel, {.5, 1}, {.5, 1}, {0, -55});
+
+    ExitPanel = DarkerUI::Frame(*WidgetTree, FMargin(15,9), DarkerUI::Iron, DarkerUI::Gold);
+    auto* ExitRows = WidgetTree->ConstructWidget<UVerticalBox>();
+    ExitPanel->AddChild(ExitRows);
+    ExitText = DarkerUI::Text(*WidgetTree, TEXT("撤离"), 18, DarkerUI::Gold);
+    ExitText->SetJustification(ETextJustify::Center);
+    ExitRows->AddChild(ExitText);
+    ExitProgress = Meter(ExitRows, DarkerUI::Gold, 290, 8);
+    ExitPanel->SetVisibility(ESlateVisibility::Collapsed);
+    Dock(ExitPanel, {.5, 1}, {.5, 1}, {0, -108});
 }
 
 void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
@@ -130,5 +140,13 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
         LastPrompt = Prompt;
         PromptText->SetText(FText::FromString(Prompt));
         PromptPanel->SetVisibility(Prompt.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+    }
+
+    const float Progress = Controller.GetExtractionProgress();
+    ExitPanel->SetVisibility(Progress > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+    if (Progress > 0.f)
+    {
+        ExitProgress->SetPercent(Progress);
+        ExitText->SetText(FText::FromString(FString::Printf(TEXT("正在撤离  %.1f 秒"), (1.f - Progress) * 3.f)));
     }
 }

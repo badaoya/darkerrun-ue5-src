@@ -40,6 +40,12 @@ bool ADungeonDuel::IsEnemyAlive() const
     return IsValid(Enemy.Get()) && EnemyHP > 0;
 }
 
+void ADungeonDuel::RestoreLivingHealth(int32 Health)
+{
+    if (PlayerHP > 0)
+        PlayerHP = FMath::Clamp(Health, 1, MaxHealth);
+}
+
 void ADungeonDuel::Initialize(ADarkSwordCharacter* InPlayer)
 {
     if (!IsValid(InPlayer) || IsValid(Enemy)) return;

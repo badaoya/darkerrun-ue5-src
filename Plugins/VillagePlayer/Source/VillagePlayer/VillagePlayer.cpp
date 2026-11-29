@@ -110,8 +110,18 @@ void ADarkSwordCharacter::SetEquipmentStowed(bool bStowed)
         return;
     bEquipmentStowed = bStowed;
     GetMesh()->SetVisibility(!bStowed);
-    Blade->SetVisibility(!bStowed);
-    Shield->SetVisibility(!bStowed);
+    Blade->SetVisibility(!bStowed && bHasMainHand);
+    Shield->SetVisibility(!bStowed && bHasOffHand);
+}
+
+void ADarkSwordCharacter::SetEquippedHands(bool bMainHand, bool bOffHand)
+{
+    if (bMainHand == bHasMainHand && bOffHand == bHasOffHand)
+        return;
+    bHasMainHand = bMainHand;
+    bHasOffHand = bOffHand;
+    Blade->SetVisibility(!bEquipmentStowed && bHasMainHand);
+    Shield->SetVisibility(!bEquipmentStowed && bHasOffHand);
 }
 
 void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delta)

@@ -26,6 +26,7 @@ public:
     ADarkSwordCharacter* GetEnemy() const { return Enemy.Get(); }
     static constexpr int32 MaxHealth = 100;
     int32 GetPlayerHealth() const { return PlayerHP; }
+    void RestoreLivingHealth(int32 Health);
     int32 GetEnemyHealth() const { return EnemyHP; }
     bool IsEnemyAlive() const;
     bool IsGuarding() const { return bGuarding; }

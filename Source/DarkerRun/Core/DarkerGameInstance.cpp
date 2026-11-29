@@ -1,13 +1,10 @@
 #include "Core/DarkerGameInstance.h"
 #include "Core/DarkerSaveGame.h"
-#include "Kismet/GameplayStatics.h"
+#include "Extraction/DarkerSaveSlots.h"
+#include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
-
-namespace
-{
-constexpr TCHAR SaveSlot[] = TEXT("DarkerRunSlot0");
-}
+#include "Misc/Paths.h"
 
 FName DarkerMaps::Package(EDarkerMap Map)
 {
@@ -42,62 +39,91 @@ bool DarkerMaps::IsOpen(EDarkerMap Map)
 void UDarkerGameInstance::Init()
 {
     Super::Init();
-    // QA always starts with a fresh profile and never opens the player's save.
-    const bool bQA = FParse::Param(FCommandLine::Get(), TEXT("DarkerM1QA"))
-        || FParse::Param(FCommandLine::Get(), TEXT("DarkerTransientSave"));
-    const bool bExists = !bQA && UGameplayStatics::DoesSaveGameExist(SaveSlot, 0);
-    if (bExists)
-        Progress = Cast<UDarkerSaveGame>(UGameplayStatics::LoadGameFromSlot(SaveSlot, 0));
-
-    bCanWriteProgress = !bQA && (!bExists || (Progress && Progress->SaveVersion == 1));
-    if (bExists && !bCanWriteProgress)
+    const TCHAR* Command = FCommandLine::Get();
+#if !UE_BUILD_SHIPPING
+    bLegacyQA = FParse::Param(Command, TEXT("DarkerM1QA"));
+    if (FParse::Param(Command, TEXT("DarkerM2QA")))
     {
-        UE_LOG(LogTemp, Warning, TEXT("DarkerRun could not open a supported save; existing slot is preserved."));
-        Progress = nullptr;
+        // A QA launch may never fall through to the production save directory.
+        FString Profile;
+        if (FParse::Value(Command, TEXT("M2Profile="), Profile)
+            && FPaths::GetCleanFilename(Profile) == Profile && Profile.StartsWith(TEXT("m2-"))
+            && FPaths::MakeValidFileName(Profile) == Profile)
+            SaveDirectory = FPaths::ProjectDir() / TEXT("Saved/M2/Profiles") / Profile;
+        else
+            bTransient = true;
+    }
+#endif
+    bTransient = bTransient || bLegacyQA || FParse::Param(Command, TEXT("DarkerTransientSave"));
+    if (SaveDirectory.IsEmpty())
+        SaveDirectory = FPaths::ProjectSavedDir() / TEXT("SaveGames");
+
+    const FDarkerSaveSlots Slots(SaveDirectory);
+    if (!bTransient)
+        Progress = Slots.ReadLatest();
+    if (Progress)
+    {
+        bCanWriteProgress = true;
+        UE_LOG(LogTemp, Display, TEXT("M2 save loaded generation=%lld tier=%d"), Progress->Generation, Progress->HideoutTier);
+        return;
     }
 
+    if (!bTransient && Slots.HasGenerationFiles())
+    {
+        Progress = NewObject<UDarkerSaveGame>(this);
+        UE_LOG(LogTemp, Warning, TEXT("DarkerRun has no intact M2 generation. Existing slots are preserved."));
+        return;
+    }
+
+    const bool bLegacyExists = !bTransient && IFileManager::Get().FileExists(*Slots.LegacyPath());
+    if (bLegacyExists)
+        Progress = Slots.ReadLegacy();
     if (!Progress)
         Progress = NewObject<UDarkerSaveGame>(this);
-    if (bCanWriteProgress)
-        Progress->HideoutTier = FMath::Clamp(Progress->HideoutTier, 1, 3);
-    if (!bExists && !bQA)
-        SaveProgress();
-    if (bCanWriteProgress)
-        UE_LOG(LogTemp, Display, TEXT("DarkerRun save %s: version=%d tier=%d"), bExists ? TEXT("loaded") : TEXT("initialized"),
-            Progress->SaveVersion, Progress->HideoutTier);
+    else
+        bCanWriteProgress = true;
+    bCanWriteProgress |= !bLegacyExists;
+    if (!Progress->InitializeInventoryFromLegacy())
+        bCanWriteProgress = false;
+
+    if (bCanWriteProgress && !bTransient)
+    {
+        FString Error;
+        if (!Commit(CopyProgress(), Error))
+            UE_LOG(LogTemp, Warning, TEXT("M2 initial save: %s"), *Error);
+    }
 }
 
-void UDarkerGameInstance::Shutdown()
+UDarkerSaveGame* UDarkerGameInstance::CopyProgress()
 {
-    if (bCanWriteProgress)
-        SaveProgress();
-    Super::Shutdown();
+    return DuplicateObject<UDarkerSaveGame>(Progress, this);
 }
 
-bool UDarkerGameInstance::SaveProgress()
+bool UDarkerGameInstance::Commit(UDarkerSaveGame* Candidate, FString& Error)
 {
-    if (!bCanWriteProgress || !Progress)
+    if (!bCanWriteProgress || !Candidate || Progress->Generation == MAX_int64)
+    {
+        Error = TEXT("存档不可写，操作已取消。");
         return false;
-    if (UGameplayStatics::SaveGameToSlot(Progress, SaveSlot, 0))
-        return true;
-    UE_LOG(LogTemp, Warning, TEXT("DarkerRun could not save slot %s."), SaveSlot);
-    return false;
+    }
+    Candidate->UpdateStatistics();
+    Candidate->Generation = Progress->Generation + 1;
+    Candidate->Revision = FGuid::NewGuid();
+    if (!Candidate->Validate() || (!bTransient
+        && !FDarkerSaveSlots(SaveDirectory).Write(*Candidate, Progress->Generation, Progress->Revision)))
+    {
+        Error = TEXT("无法验证存档，操作未提交。请重试。");
+        return false;
+    }
+    Progress = Candidate;
+    Error.Reset();
+    return true;
 }
 
-int32 UDarkerGameInstance::GetSavedHideoutTier() const
-{
-    return Progress ? FMath::Clamp(Progress->HideoutTier, 1, 3) : 1;
-}
-
-int32 UDarkerGameInstance::GetHideoutTier() const
-{
-    return PreviewTier ? PreviewTier : GetSavedHideoutTier();
-}
-
-FIntPoint UDarkerGameInstance::GetSafePouchDimensions() const
-{
-    return UDarkerSaveGame::GetSafePouchDimensions(GetHideoutTier());
-}
+const FDarkerInventoryState& UDarkerGameInstance::GetInventory() const { return Progress->Inventory; }
+int32 UDarkerGameInstance::GetSavedHideoutTier() const { return FMath::Clamp(Progress->HideoutTier, 1, 3); }
+int32 UDarkerGameInstance::GetHideoutTier() const { return PreviewTier ? PreviewTier : GetSavedHideoutTier(); }
+FIntPoint UDarkerGameInstance::GetSafePouchDimensions() const { return UDarkerSaveGame::GetSafePouchDimensions(GetHideoutTier()); }
 
 void UDarkerGameInstance::SetPreviewTier(int32 Tier)
 {
@@ -108,9 +134,218 @@ void UDarkerGameInstance::SetPreviewTier(int32 Tier)
 void UDarkerGameInstance::EnterMap(EDarkerMap Map)
 {
     CurrentMap = Map;
-    if (Map != EDarkerMap::Hideout)
+    PreviewTier = 0;
+    ReturnResult = Map == EDarkerMap::Hideout ? Progress->LastReceipt.Result : EDarkerReturn::None;
+    if (bLegacyQA && Map == EDarkerMap::Hideout)
+        ReturnResult = LegacyReturnResult;
+}
+
+bool UDarkerGameInstance::IsExpedition() const
+{
+    return Progress->ActiveRun.IsActive() && CurrentMap == Progress->ActiveRun.Map;
+}
+
+bool UDarkerGameInstance::BeginRun(EDarkerMap Map, FString& Error)
+{
+    if (CurrentMap != EDarkerMap::Hideout || !DarkerMaps::IsOpen(Map) || Progress->ActiveRun.IsActive()
+        || Progress->LastReceipt.bPending)
     {
-        PreviewTier = 0;
-        ReturnResult = EDarkerReturn::None;
+        Error = TEXT("无法开启新探险，请先处理当前战局或结算。");
+        return false;
     }
+    auto* Candidate = CopyProgress();
+    Candidate->ActiveRun.RunId = FGuid::NewGuid();
+    Candidate->ActiveRun.Map = Map;
+    Candidate->ActiveRun.Before = Candidate->Inventory;
+    Candidate->ActiveRun.Health = 100;
+    Candidate->Inventory.SeedLoot();
+    return Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::SettleRun(FGuid Id, EDarkerReturn Result, FString& Error)
+{
+    const FString RunKey = Id.ToString();
+    if (Id.IsValid() && Progress->SettledRunIds.Contains(RunKey))
+    {
+        Error = TEXT("本次探险已结算。");
+        return false;
+    }
+    if (!IsExpedition() || Id != Progress->ActiveRun.RunId
+        || (Result != EDarkerReturn::Victory && Result != EDarkerReturn::Defeat))
+    {
+        Error = TEXT("无法结算，战局编号无效。");
+        return false;
+    }
+
+    auto* Candidate = CopyProgress();
+    auto& Items = Candidate->Inventory;
+    auto& Receipt = Candidate->LastReceipt;
+    Receipt = FDarkerRunReceipt();
+    Receipt.RunId = Id;
+    Receipt.Result = Result;
+    Receipt.bPending = true;
+
+    if (Result == EDarkerReturn::Victory)
+    {
+        TArray<FDarkerGridEntry> Remainder;
+        for (const auto& Entry : Items.Backpack.Entries)
+        {
+            Receipt.BroughtBack.Add(Entry.Item);
+            if (!Items.Stash.Insert(Entry.Item, Entry.bRotated))
+                Remainder.Add(Entry);
+        }
+        Receipt.BackpackRemainder = Remainder.Num();
+        if (Receipt.BroughtBack.Num() != Receipt.BackpackRemainder)
+        {
+            Items.Backpack.Entries = MoveTemp(Remainder);
+            ++Items.Backpack.Version;
+            ++Items.Stash.Version;
+        }
+        for (const auto& Entry : Items.Pouch.Entries)
+            Receipt.BroughtBack.Add(Entry.Item);
+        for (const auto& Item : Receipt.BroughtBack)
+        {
+            const auto* Definition = DarkerItems::Find(Item.ItemId);
+            Receipt.SealedCount += Definition->Category == EDarkerItemCategory::Reliquary ? Item.StackCount : 0;
+            Receipt.TotalValue += Definition->Value * Item.StackCount;
+        }
+    }
+    else
+    {
+        for (auto* Container : {&Items.Equipment, &Items.Backpack})
+        {
+            for (const auto& Entry : Container->Entries)
+                Receipt.Lost.Add(Entry.Item);
+            if (!Container->Entries.IsEmpty())
+            {
+                Container->Entries.Reset();
+                ++Container->Version;
+            }
+        }
+        for (const auto& Entry : Items.Pouch.Entries)
+            Receipt.Protected.Add(Entry.Item);
+    }
+    if (!Items.Loot.Entries.IsEmpty())
+    {
+        Items.Loot.Entries.Reset();
+        ++Items.Loot.Version;
+    }
+    Candidate->SettledRunIds.Add(RunKey);
+    Candidate->ActiveRun = FDarkerActiveRun();
+    if (!Commit(Candidate, Error))
+        return false;
+    UE_LOG(LogTemp, Display, TEXT("M2 settled RunID=%s result=%d generation=%lld"), *RunKey, int32(Result), Progress->Generation);
+    return true;
+}
+
+bool UDarkerGameInstance::AcknowledgeReceipt(FString& Error)
+{
+    if (!Progress->LastReceipt.bPending)
+        return true;
+    auto* Candidate = CopyProgress();
+    Candidate->LastReceipt.bPending = false;
+    return Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::RecordHealth(int32 Health, FString& Error)
+{
+    if (!IsExpedition() || Health < 1 || Health > 100)
+        return false;
+    if (Health == Progress->ActiveRun.Health)
+        return true;
+    auto* Candidate = CopyProgress();
+    Candidate->ActiveRun.Health = Health;
+    return Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::UseBandage(EDarkerContainer From, FGuid Id, int32 Health, FString& Error)
+{
+    if (!IsExpedition() || (From != EDarkerContainer::Backpack && From != EDarkerContainer::Pouch)
+        || Health <= 0 || Health >= 100)
+    {
+        Error = TEXT("仅可在探险中受伤且存活时使用绷带。");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    auto& Container = Candidate->Inventory.Get(From);
+    const auto* Entry = Container.Find(Id);
+    if (!Entry || Entry->Item.ItemId != FName(TEXT("cons_bandage")))
+    {
+        Error = TEXT("未找到随身绷带。");
+        return false;
+    }
+    const int32 Index = Entry - Container.Entries.GetData();
+    if (--Container.Entries[Index].Item.StackCount == 0)
+        Container.Entries.RemoveAt(Index);
+    ++Container.Version;
+    Candidate->ActiveRun.Health = FMath::Min(100, Health + 30);
+    return Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::CanAccess(EDarkerContainer Kind) const
+{
+    if (Kind == EDarkerContainer::Loot)
+        return IsExpedition();
+    if (Kind == EDarkerContainer::Stash)
+        return CurrentMap == EDarkerMap::Hideout && !Progress->ActiveRun.IsActive();
+    return CurrentMap == EDarkerMap::Hideout || IsExpedition();
+}
+
+bool UDarkerGameInstance::MoveItem(EDarkerContainer From, EDarkerContainer To, FGuid Id, FIntPoint Cell,
+    bool bRotated, FString& Error)
+{
+    if (!CanAccess(From) || !CanAccess(To))
+    {
+        Error = TEXT("当前无法访问这个容器。");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    return Candidate->Inventory.Move(From, To, Id, Cell, bRotated, Error) && Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::QuickMove(EDarkerContainer From, EDarkerContainer To, FGuid Id, FString& Error)
+{
+    if (!CanAccess(From) || !CanAccess(To))
+    {
+        Error = TEXT("当前无法访问这个容器。");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    return Candidate->Inventory.QuickMove(From, To, Id, Error) && Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::OpenReliquary(EDarkerContainer From, FGuid Id, FString& Error)
+{
+    if (!CanAccess(From))
+    {
+        Error = TEXT("当前无法操作这个封匣。");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    return Candidate->Inventory.ResolveReliquary(From, Id, IsExpedition(), IsExpedition(), Error) && Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::ClaimStarter(FString& Error)
+{
+    if (CurrentMap != EDarkerMap::Hideout || Progress->ActiveRun.IsActive())
+    {
+        Error = TEXT("请在营地领取保底装备。");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    return Candidate->Inventory.AddStarter(Error) && Commit(Candidate, Error);
+}
+
+bool UDarkerGameInstance::UpgradeHideout(FString& Error)
+{
+    if (CurrentMap != EDarkerMap::Hideout)
+    {
+        Error = TEXT("当前无法升级营地。");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    if (!Candidate->ApplyHideoutUpgrade(Error) || !Commit(Candidate, Error))
+        return false;
+    PreviewTier = 0;
+    return true;
 }

@@ -15,7 +15,7 @@ constexpr FChainWindow ChainWindows[]={{.8374711f,1.12995f},{.9333334f,1.25955f}
 
 void AVillagePlayerController::Swing()
 {
-    if (!Animation || !Fighter || bGuardHeld || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling()) return;
+    if (!Animation || !Fighter || !Fighter->HasMainHand() || bGuardHeld || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling()) return;
     if (Duel && (Duel->GetPhase()==EDuelPhase::Lost || Duel->GetPhase()==EDuelPhase::Won)) return;
     if (!ActiveAction) { PlayStrike(1); return; }
     if (ComboStep>0 && ComboStep<3 && Animation->Montage_GetPosition(ActiveAction)<=ChainWindows[ComboStep-1].Close)

@@ -30,12 +30,16 @@ public:
     void SetView(bool ThirdPerson);
     void UpdateGuardView(bool Guarding, float Pitch, float Delta);
     void SetEquipmentStowed(bool bStowed);
+    void SetEquippedHands(bool bMainHand, bool bOffHand);
+    bool HasMainHand() const { return bHasMainHand; }
+    bool HasOffHand() const { return bHasOffHand; }
 private:
     UPROPERTY() TObjectPtr<USceneComponent> ShieldGrip;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Shield;
     FTransform GripBlendStart=FTransform::Identity;
     float GripBlend=1.f, GuardViewWeight=0.f;
     bool bPalmMounted=false, bEquipmentStowed=false;
+    bool bHasMainHand=true, bHasOffHand=true;
 };
 
 UCLASS()
@@ -47,6 +51,7 @@ public:
     virtual void SetupInputComponent() override;
     virtual void PlayerTick(float DeltaSeconds) override;
     const ADungeonDuel* GetDuel() const;
+    ADungeonDuel* GetDuel();
     bool IsGuarding() const { return bGuardActive; }
     bool IsSwinging() const { return bImpactPending || (ActiveAction && !Strike.IsNone()); }
     bool ShouldShowHints() const { return bHints; }

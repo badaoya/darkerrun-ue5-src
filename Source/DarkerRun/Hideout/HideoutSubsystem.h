@@ -15,6 +15,7 @@ public:
     void RegisterRoom(AHideoutManagerActor& Room);
     EHideoutStation FindStation(const APawn* Pawn) const;
     bool PreviewTier(int32 Tier);
+    void RefreshRoom();
 
 private:
     TWeakObjectPtr<AHideoutManagerActor> RoomActor;

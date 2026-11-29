@@ -28,6 +28,9 @@ private:
     UPROPERTY() TObjectPtr<UBorder> EventPanel;
     UPROPERTY() TObjectPtr<UTextBlock> EventText;
     UPROPERTY() TObjectPtr<UBorder> PromptPanel;
+    UPROPERTY() TObjectPtr<UBorder> ExitPanel;
+    UPROPERTY() TObjectPtr<UProgressBar> ExitProgress;
+    UPROPERTY() TObjectPtr<UTextBlock> ExitText;
     UPROPERTY() TObjectPtr<UTextBlock> PromptText;
     int32 LastHealth = INDEX_NONE;
     int32 LastTier = INDEX_NONE;

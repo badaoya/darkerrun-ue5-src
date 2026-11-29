@@ -1,11 +1,20 @@
 #include "Game/DarkerPlayerController.h"
+#include "Core/DarkerSaveGame.h"
 #include "DungeonDuel.h"
+#include "Engine/World.h"
+#include "Extraction/ExtractionZoneActor.h"
+#include "Extraction/LootContainerActor.h"
+#include "Game/DarkerGameMode.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Components/InputComponent.h"
 #include "Hideout/HideoutManagerActor.h"
 #include "Hideout/HideoutSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "UI/DarkerBattleHUDWidget.h"
 #include "UI/DarkerExpeditionBoardWidget.h"
+#include "UI/DarkerInventoryScreenWidget.h"
+#include "UI/DarkerRunSummaryWidget.h"
 #include "UI/DarkerStationPanelWidget.h"
 
 void ADarkerPlayerController::BeginPlay()
@@ -13,16 +22,50 @@ void ADarkerPlayerController::BeginPlay()
     Super::BeginPlay();
     if (!IsLocalController())
         return;
+    if (const auto* Instance = GetGameInstance<UDarkerGameInstance>(); Instance && Instance->IsExpedition())
+        RunTickHandle = FWorldDelegates::OnWorldPostActorTick.AddUObject(this, &ADarkerPlayerController::UpdateRunAfterActors);
     BattleHUD = CreateWidget<UDarkerBattleHUDWidget>(this);
     BattleHUD->AddToViewport();
+}
+
+void ADarkerPlayerController::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (RunTickHandle.IsValid())
+        FWorldDelegates::OnWorldPostActorTick.Remove(RunTickHandle);
+    Super::EndPlay(Reason);
+}
+
+void ADarkerPlayerController::SetupInputComponent()
+{
+    Super::SetupInputComponent();
+    InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ADarkerPlayerController::ToggleInventory);
+    InputComponent->BindKey(EKeys::Four, IE_Pressed, this, &ADarkerPlayerController::UseShortcutBandage);
 }
 
 void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
-    if (auto* Instance = GetGameInstance<UDarkerGameInstance>(); Instance && Instance->GetCurrentMap() == EDarkerMap::Hideout)
-        if (auto* PawnCharacter = Cast<ADarkSwordCharacter>(GetPawn()))
+    auto* Instance = GetGameInstance<UDarkerGameInstance>();
+    if (!Instance || !IsLocalController())
+        return;
+    StatusSeconds = FMath::Max(0.f, StatusSeconds - DeltaSeconds);
+    if (auto* PawnCharacter = Cast<ADarkSwordCharacter>(GetPawn()))
+    {
+        const auto& Inventory = Instance->GetInventory();
+        if (!Instance->IsLegacyQA())
+        {
+            PawnCharacter->SetEquippedHands(Inventory.Equipment.At({0,0}) != nullptr, Inventory.Equipment.At({1,0}) != nullptr);
+            const float Factor = 1.f - Inventory.SlowdownPercent() / 100.f;
+            auto* Movement = PawnCharacter->GetCharacterMovement();
+            const auto* Defaults = PawnCharacter->GetClass()->GetDefaultObject<ADarkSwordCharacter>()->GetCharacterMovement();
+            Movement->MaxWalkSpeed = Defaults->MaxWalkSpeed * Factor;
+            Movement->MaxWalkSpeedCrouched = Defaults->MaxWalkSpeedCrouched * Factor;
+            if (Instance->GetCurrentMap() == EDarkerMap::Hideout)
+                UpdateRun(DeltaSeconds);
+        }
+        if (Instance->GetCurrentMap() == EDarkerMap::Hideout)
             PawnCharacter->SetEquipmentStowed(!IsThirdPersonView() && !IsSwinging() && !IsGuarding());
+    }
 
     // M1 shows exertion while preserving the existing sword and guard rules.
     const float Rate = IsSwinging() ? -.42f : IsGuarding() ? -.24f : .45f;
@@ -35,6 +78,8 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
 #if !UE_BUILD_SHIPPING
     if (IsLocalController() && FParse::Param(FCommandLine::Get(), TEXT("DarkerM1QA")))
         TickM1QA(DeltaSeconds);
+    if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM2QA")))
+        TickM2QA(DeltaSeconds);
 #endif
 }
 
@@ -47,14 +92,28 @@ FString ADarkerPlayerController::GetInteractionPrompt() const
 {
     if (bChangingMap)
         return TEXT("正在前往目的地…");
+    if (StatusSeconds > 0.f)
+        return Status;
     auto* Instance = GetGameInstance<UDarkerGameInstance>();
-    if (Instance->GetCurrentMap() == EDarkerMap::ChurchVillage)
-        return TEXT("[E] 返回营地");
-    switch (GetDuelResult())
+    if (!Instance)
+        return {};
+    if (!Instance->IsLegacyQA() && Instance->IsExpedition())
     {
-    case EDarkerReturn::Victory: return TEXT("[E] 击败守卫，返回营地");
-    case EDarkerReturn::Defeat: return TEXT("[E] 已倒下，返回营地");
-    default: break;
+        if (const auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>(); Mode && GetPawn())
+            if (const auto* Loot = Mode->GetLoot(); Loot && Loot->CanInteract(*GetPawn()))
+                return TEXT("[E] 搜刮战利品宝箱");
+        return {};
+    }
+    if (Instance->IsLegacyQA())
+    {
+        if (Instance->GetCurrentMap() == EDarkerMap::ChurchVillage)
+            return TEXT("[E] 返回营地");
+        switch (GetDuelResult())
+        {
+        case EDarkerReturn::Victory: return TEXT("[E] 击败守卫，返回营地");
+        case EDarkerReturn::Defeat: return TEXT("[E] 已倒下，返回营地");
+        default: break;
+        }
     }
 
     switch (FindStation())
@@ -76,6 +135,8 @@ void ADarkerPlayerController::UseDeparture()
         const EHideoutStation Station = FindStation();
         if (Station == EHideoutStation::ExpeditionBoard)
             OpenPanel(CreateWidget<UDarkerExpeditionBoardWidget>(this));
+        else if (Station == EHideoutStation::Stash && !Instance->IsLegacyQA())
+            OpenInventory(true, EDarkerContainer::Stash);
         else if (Station != EHideoutStation::None)
         {
             auto* Widget = CreateWidget<UDarkerStationPanelWidget>(this);
@@ -85,8 +146,19 @@ void ADarkerPlayerController::UseDeparture()
         return;
     }
 
+    if (Instance->IsExpedition() && GetPlayerHealth() > 0)
+    {
+        if (auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>())
+            if (auto* Loot = Mode->GetLoot(); Loot && Loot->CanInteract(*GetPawn()))
+            {
+                Loot->SetOpened();
+                OpenInventory(true, EDarkerContainer::Loot);
+            }
+        return;
+    }
+
     const EDarkerReturn Result = GetDuelResult();
-    if (Result != EDarkerReturn::None || Instance->GetCurrentMap() == EDarkerMap::ChurchVillage)
+    if ((Instance->IsLegacyQA() && Result != EDarkerReturn::None) || Instance->GetCurrentMap() == EDarkerMap::ChurchVillage)
     {
         Instance->SetReturnResult(Result);
         Travel(EDarkerMap::Hideout);
@@ -154,9 +226,150 @@ void ADarkerPlayerController::Depart(EDarkerMap Map)
         && GetGameInstance<UDarkerGameInstance>()->GetCurrentMap() == EDarkerMap::Hideout
         && !bChangingMap)
     {
+        FString Error;
+        auto* Instance = GetGameInstance<UDarkerGameInstance>();
+        if (!Instance->IsLegacyQA() && !Instance->BeginRun(Map, Error))
+        {
+            ClosePanel();
+            ShowStatus(Error);
+            return;
+        }
         ClosePanel();
         Travel(Map);
     }
+}
+
+void ADarkerPlayerController::OpenInventory(bool bExternal, EDarkerContainer External)
+{
+    auto* Widget = CreateWidget<UDarkerInventoryScreenWidget>(this);
+    Widget->Configure(bExternal, External);
+    OpenPanel(Widget);
+}
+
+void ADarkerPlayerController::ToggleInventory()
+{
+    if (!Panel && !bChangingMap && GetPawn() && GetPlayerHealth() > 0)
+        OpenInventory(false, EDarkerContainer::Backpack);
+}
+
+int32 ADarkerPlayerController::GetPlayerHealth() const
+{
+    const auto* Battle = GetDuel();
+    return Battle ? Battle->GetPlayerHealth() : ADungeonDuel::MaxHealth;
+}
+
+void ADarkerPlayerController::ShowStatus(const FString& Message)
+{
+    Status = Message;
+    StatusSeconds = 4.f;
+}
+
+bool ADarkerPlayerController::UseBandage(EDarkerContainer From, FGuid Id, FString& Error)
+{
+    if (!GetDuel())
+    {
+        Error = TEXT("仅可在探险中受伤且存活时使用绷带。");
+        return false;
+    }
+    auto* Instance = GetGameInstance<UDarkerGameInstance>();
+    if (!Instance->UseBandage(From, Id, GetPlayerHealth(), Error))
+        return false;
+    GetDuel()->RestoreLivingHealth(Instance->GetProgress().ActiveRun.Health);
+    return true;
+}
+
+void ADarkerPlayerController::UseShortcutBandage()
+{
+    const auto& Inventory = GetGameInstance<UDarkerGameInstance>()->GetInventory();
+    for (const auto From : {EDarkerContainer::Backpack, EDarkerContainer::Pouch})
+    {
+        for (const auto& Entry : Inventory.Get(From).Entries)
+        {
+            if (Entry.Item.ItemId != FName(TEXT("cons_bandage")))
+                continue;
+            FString Error;
+            ShowStatus(UseBandage(From, Entry.Item.InstanceId, Error) ? TEXT("已使用绷带，恢复生命。") : Error);
+            return;
+        }
+    }
+    ShowStatus(TEXT("随身没有绷带。"));
+}
+
+bool ADarkerPlayerController::UpgradeHideout(FString& Error)
+{
+    if (!GetGameInstance<UDarkerGameInstance>()->UpgradeHideout(Error))
+        return false;
+    GetWorld()->GetSubsystem<UHideoutSubsystem>()->RefreshRoom();
+    return true;
+}
+
+bool ADarkerPlayerController::AcknowledgeSummary(FString& Error)
+{
+    if (!GetGameInstance<UDarkerGameInstance>()->AcknowledgeReceipt(Error))
+        return false;
+    ClosePanel();
+    return true;
+}
+
+void ADarkerPlayerController::UpdateRunAfterActors(UWorld* World, ELevelTick TickType, float DeltaSeconds)
+{
+    // The guard resolves damage during its actor tick. The extraction deadline observes it in the same frame.
+    if (World == GetWorld() && TickType == LEVELTICK_All && GetPawn())
+        UpdateRun(DeltaSeconds);
+}
+
+void ADarkerPlayerController::UpdateRun(float DeltaSeconds)
+{
+    if (bChangingMap)
+        return;
+    auto* Instance = GetGameInstance<UDarkerGameInstance>();
+    const auto& Progress = Instance->GetProgress();
+    if (Instance->GetCurrentMap() == EDarkerMap::Hideout)
+    {
+        if (Progress.ActiveRun.IsActive())
+            Travel(Progress.ActiveRun.Map);
+        else if (Progress.LastReceipt.bPending && !Panel)
+            OpenPanel(CreateWidget<UDarkerRunSummaryWidget>(this));
+        return;
+    }
+    if (!Instance->IsExpedition())
+        return;
+
+    const FGuid RunId = Progress.ActiveRun.RunId;
+    auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>();
+    if (Mode)
+        Mode->PrepareExpedition(*GetPawn());
+    if (GetDuel() && !bInitializedDuelHealth)
+    {
+        GetDuel()->RestoreLivingHealth(Progress.ActiveRun.Health);
+        bInitializedDuelHealth = true;
+    }
+
+    RetryDelay = FMath::Max(0.f, RetryDelay - DeltaSeconds);
+    const int32 Health = GetPlayerHealth();
+    if (Health <= 0)
+        ClosePanel();
+    const auto* Exit = Mode ? Mode->GetExit() : nullptr;
+    const bool bInside = Health > 0 && Exit && Exit->Contains(*GetPawn());
+    ExtractionElapsed = bInside ? FMath::Min(ExtractionElapsed + DeltaSeconds, AExtractionZoneActor::HoldSeconds) : 0.f;
+    const EDarkerReturn Result = Health <= 0 ? EDarkerReturn::Defeat
+        : (ExtractionElapsed >= AExtractionZoneActor::HoldSeconds ? EDarkerReturn::Victory : EDarkerReturn::None);
+    if (RetryDelay > 0.f)
+        return;
+    FString Error;
+    if (Result != EDarkerReturn::None)
+    {
+        if (Instance->SettleRun(RunId, Result, Error))
+        {
+            ClosePanel();
+            Travel(EDarkerMap::Hideout);
+            return;
+        }
+    }
+    else if (Health == Progress.ActiveRun.Health || Instance->RecordHealth(Health, Error))
+        return;
+    RetryDelay = 1.f;
+    ShowStatus(Error);
 }
 
 void ADarkerPlayerController::Travel(EDarkerMap Map)

@@ -18,6 +18,12 @@ bool UHideoutSubsystem::PreviewTier(int32 Tier)
     if (!Instance || !RoomActor.IsValid() || Instance->GetCurrentMap() != EDarkerMap::Hideout)
         return false;
     Instance->SetPreviewTier(Tier);
-    RoomActor->ApplyHideoutTier(Instance->GetHideoutTier());
+    RefreshRoom();
     return true;
+}
+
+void UHideoutSubsystem::RefreshRoom()
+{
+    if (const auto* Instance = GetWorld()->GetGameInstance<UDarkerGameInstance>(); Instance && RoomActor.IsValid())
+        RoomActor->ApplyHideoutTier(Instance->GetHideoutTier());
 }

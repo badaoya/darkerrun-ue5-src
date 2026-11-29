@@ -55,6 +55,8 @@ const ADungeonDuel* AVillagePlayerController::GetDuel() const
     return Duel.Get();
 }
 
+ADungeonDuel* AVillagePlayerController::GetDuel() { return Duel.Get(); }
+
 void AVillagePlayerController::RaiseShield(){bGuardHeld=true;}
 void AVillagePlayerController::LowerShield(){bGuardHeld=false;}
 
@@ -67,7 +69,7 @@ void AVillagePlayerController::UpdateExpedition()
         Duel=GetWorld()->SpawnActor<ADungeonDuel>();
         if (Duel) Duel->Initialize(Fighter);
     }
-    bGuardActive=bGuardHeld && !ActiveAction && !Fighter->GetCharacterMovement()->IsFalling();
+    bGuardActive=bGuardHeld && Fighter->HasOffHand() && !ActiveAction && !Fighter->GetCharacterMovement()->IsFalling();
     if (Duel)
     {
         Duel->SetGuard(bGuardActive);
@@ -79,7 +81,7 @@ void AVillagePlayerController::StrikeImpact()
 {
     if (SwingSounds.IsValidIndex(ComboStep-1) && SwingSounds[ComboStep-1])
         UGameplayStatics::PlaySound2D(this,SwingSounds[ComboStep-1],.75f);
-    if (Duel) Duel->PlayerStrike();
+    if (Duel && Fighter->HasMainHand()) Duel->PlayerStrike();
 }
 
 void AVillagePlayerController::UseDeparture()
