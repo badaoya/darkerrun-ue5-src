@@ -27,6 +27,9 @@ public:
     void CloseSwing();
     bool IsContactWindowOpen() const { return bWindowOpen; }
     bool IsSwinging() const { return Montage != nullptr; }
+    uint32 GetSwingId() const { return SwingId; }
+    bool IsGuardComponent(const UPrimitiveComponent* Component) const;
+    static void SortContacts(TArray<FHitResult>& Contacts);
     float DeflectedSeconds = .75f;
 
 protected:
@@ -47,6 +50,7 @@ private:
     UPROPERTY(Transient) FWeaponAttack Swing;
     TSet<TWeakObjectPtr<AActor>> HitThisSwing;
     FTransform LastBlade = FTransform::Identity;
+    uint32 SwingId = 0;
     float LastPosition = 0.f, DamageScale = 1.f;
     bool bWindowOpen = false, bSoundPlayed = false, bShield = false;
 };

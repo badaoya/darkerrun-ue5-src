@@ -141,14 +141,18 @@ UAnimMontage* ADarkSwordCharacter::PlayWeaponAction(UAnimSequence* Clip, float R
 
 UAnimMontage* ADarkSwordCharacter::StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale, float DamageScale)
 {
-    if (!WeaponProfile || !Attack.Clip || !Combat->Spend(WeaponProfile->StaminaCost)) return nullptr;
-    SetWeaponGuard(false);
+    if (!WeaponProfile || !Attack.Clip || !Combat->CanAct() || Combat->GetStamina() < WeaponProfile->StaminaCost) return nullptr;
     auto* Montage = PlayWeaponAction(Attack.Clip, WeaponProfile->AttackSpeed * SpeedScale, .2f, .3f);
-    if (Montage)
+    if (!Montage) return nullptr;
+    if (!Combat->Spend(WeaponProfile->StaminaCost))
     {
-        Combat->SetBusy(true);
-        WeaponTrace->BeginSwing(GetMesh()->GetAnimInstance(), Montage, Attack, DamageScale);
+        if (auto* Anim = GetMesh()->GetAnimInstance())
+            Anim->Montage_Stop(0.f, Montage);
+        return nullptr;
     }
+    SetWeaponGuard(false);
+    Combat->SetBusy(true);
+    WeaponTrace->BeginSwing(GetMesh()->GetAnimInstance(), Montage, Attack, DamageScale);
     return Montage;
 }
 

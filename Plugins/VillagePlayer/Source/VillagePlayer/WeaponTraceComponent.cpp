@@ -42,8 +42,33 @@ void UWeaponTraceComponent::BeginSwing(UAnimInstance* InAnimation, UAnimMontage*
     Montage = InMontage;
     Swing = Attack;
     DamageScale = Multiplier;
+    ++SwingId;
     LastBlade = Blade->GetComponentTransform();
     LastPosition = 0.f;
+}
+
+bool UWeaponTraceComponent::IsGuardComponent(const UPrimitiveComponent* Component) const
+{
+    return Component != nullptr && Component == GuardShape.Get();
+}
+
+void UWeaponTraceComponent::SortContacts(TArray<FHitResult>& Contacts)
+{
+    auto Priority = [](const FHitResult& Hit) -> int32
+    {
+        if (Hit.bBlockingHit) return 0;
+        if (const AActor* Target = Hit.GetActor())
+            if (const auto* Defense = Target->FindComponentByClass<UWeaponTraceComponent>())
+                if (Defense->IsGuardComponent(Hit.GetComponent()))
+                    return 1;
+        return 2;
+    };
+    Contacts.StableSort([&Priority](const FHitResult& A, const FHitResult& B)
+    {
+        if (!FMath::IsNearlyEqual(A.Time, B.Time, KINDA_SMALL_NUMBER))
+            return A.Time < B.Time;
+        return Priority(A) < Priority(B);
+    });
 }
 
 void UWeaponTraceComponent::CloseSwing()
@@ -139,10 +164,7 @@ void UWeaponTraceComponent::SweepBlade(const FTransform& Previous, const FTransf
                 Contacts.Add(Surface);
             }
         }
-        Contacts.StableSort([](const FHitResult& A, const FHitResult& B)
-        {
-            return A.Time != B.Time ? A.Time < B.Time : A.bBlockingHit && !B.bBlockingHit;
-        });
+        SortContacts(Contacts);
         for (const FHitResult& Hit : Contacts)
         {
             if (Hit.bBlockingHit)
@@ -180,8 +202,8 @@ bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
         if (Defense->Profile && Defense->Profile->BlockSound)
             UGameplayStatics::PlaySoundAtLocation(this, Defense->Profile->BlockSound, SoundPosition);
         TargetStats->ReceiveGuardHit((Damage * .65f + 5.f) * GuardScale, Poise * .8f);
-        UE_LOG(LogTemp, Display, TEXT("M3 blade deflected %s -> %s stamina=%.1f poise=%.1f broken=%d"),
-            *GetNameSafe(GetOwner()), *GetNameSafe(Target), TargetStats->GetStamina(), TargetStats->GetPoise(),
+        UE_LOG(LogTemp, Display, TEXT("M3 blade deflected swing=%u %s -> %s stamina=%.1f poise=%.1f broken=%d"),
+            SwingId, *GetNameSafe(GetOwner()), *GetNameSafe(Target), TargetStats->GetStamina(), TargetStats->GetPoise(),
             TargetStats->GetEvent() == EWeaponCombatEvent::GuardBroken);
         CloseSwing();
         Attributes->Interrupt(EWeaponCombatEvent::Deflected, DeflectedSeconds);
