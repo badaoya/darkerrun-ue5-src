@@ -6,4 +6,4 @@ if not exist "%UE_EDITOR%" (
     pause
     exit /b 1
 )
-start "" "%UE_EDITOR%" "%~dp0DarkerRun.uproject" "/Game/Medieval/Scene/FC_Map_Medieval?game=/Script/VillagePlayer.VillageGameMode" -game -fullscreen -NoSplash -ExecCmds=DisableAllScreenMessages
+start "" "%UE_EDITOR%" "%~dp0DarkerRun.uproject" "/Game/Hideout/Maps/Hideout" -game -fullscreen -NoSplash -ExecCmds=DisableAllScreenMessages

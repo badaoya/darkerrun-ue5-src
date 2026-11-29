@@ -14,7 +14,7 @@ enum class EDuelPhase : uint8 { Waiting, Chasing, Windup, Recovering, Won, Lost 
 enum class EDuelEvent : uint8 { None, PlayerHit, EnemyHit, Blocked, Miss };
 
 UCLASS()
-class ADungeonDuel : public AActor
+class VILLAGEPLAYER_API ADungeonDuel : public AActor
 {
     GENERATED_BODY()
 
@@ -24,18 +24,26 @@ public:
     void PlayerStrike();
     void SetGuard(bool bRaised);
     ADarkSwordCharacter* GetEnemy() const { return Enemy.Get(); }
-    int32 PlayerHP = 100;
-    int32 EnemyHP = 100;
-    bool bGuarding = false;
-    EDuelPhase Phase = EDuelPhase::Waiting;
-    EDuelEvent LastEvent = EDuelEvent::None;
-    float EventTimeRemaining = 0.f;
+    static constexpr int32 MaxHealth = 100;
+    int32 GetPlayerHealth() const { return PlayerHP; }
+    int32 GetEnemyHealth() const { return EnemyHP; }
+    bool IsEnemyAlive() const;
+    bool IsGuarding() const { return bGuarding; }
+    EDuelPhase GetPhase() const { return Phase; }
+    EDuelEvent GetLastEvent() const { return LastEvent; }
+    float GetEventTimeRemaining() const { return EventTimeRemaining; }
     virtual void Tick(float DeltaSeconds) override;
 
 protected:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    int32 PlayerHP = MaxHealth;
+    int32 EnemyHP = MaxHealth;
+    bool bGuarding = false;
+    EDuelPhase Phase = EDuelPhase::Waiting;
+    EDuelEvent LastEvent = EDuelEvent::None;
+    float EventTimeRemaining = 0.f;
     UPROPERTY() TObjectPtr<ADarkSwordCharacter> Player;
     UPROPERTY() TObjectPtr<ADarkSwordCharacter> Enemy;
     UPROPERTY() TObjectPtr<USwordAnimation> EnemyAnim;

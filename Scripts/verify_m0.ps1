@@ -59,7 +59,7 @@ try {
             '-ResX=1920', '-ResY=1080', '-NoSplash', '-ExecCmds=DisableAllScreenMessages',
             '-ForceRes', '-RenderOffscreen', '-Unattended', '-NoCrashDialog',
             ('-abslog="{0}"' -f $logPath), ('-SwordReel="{0}"' -f $staging),
-            '-SwingAudit=m0', '-AuditNoImages'
+            '-SwingAudit=m0', '-AuditNoImages', '-DarkerTransientSave'
         )
         $report.arguments = $gameArgs
         $game = Start-Process -FilePath $editor -ArgumentList $gameArgs -WorkingDirectory $root `

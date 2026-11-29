@@ -1,0 +1,27 @@
+#pragma once
+
+#include "Core/DarkerGameInstance.h"
+#include "UI/DarkerModalWidget.h"
+#include "DarkerExpeditionBoardWidget.generated.h"
+
+class UButton;
+
+UCLASS()
+class UDarkerExpeditionBoardWidget : public UDarkerModalWidget
+{
+    GENERATED_BODY()
+
+protected:
+    void NativeOnInitialized() override;
+
+private:
+    void Select(EDarkerMap Map);
+    UFUNCTION() void SelectDepths();
+    UFUNCTION() void SelectVillage();
+    UFUNCTION() void Depart();
+
+    UPROPERTY() TObjectPtr<UButton> DepthsCard;
+    UPROPERTY() TObjectPtr<UButton> VillageCard;
+    UPROPERTY() TObjectPtr<UButton> DepartButton;
+    EDarkerMap Selection = EDarkerMap::Unknown;
+};

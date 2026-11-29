@@ -48,7 +48,7 @@ ADarkSwordCharacter::ADarkSwordCharacter()
     ShieldGrip=CreateDefaultSubobject<USceneComponent>(TEXT("ShieldGrip"));
     ShieldGrip->SetupAttachment(Body,TEXT("weapon_l"));
     ShieldGrip->SetAbsolute(false,false,true);
-    auto* Shield=CreateDefaultSubobject<UStaticMeshComponent>(TEXT("OffhandShield"));
+    Shield=CreateDefaultSubobject<UStaticMeshComponent>(TEXT("OffhandShield"));
     Shield->SetupAttachment(ShieldGrip);
     static ConstructorHelpers::FObjectFinder<UStaticMesh> ShieldMesh(TEXT("/Game/FantasyWeapons/Meshes/SM_Shield.SM_Shield"));
     Shield->SetStaticMesh(ShieldMesh.Object);
@@ -104,6 +104,16 @@ void ADarkSwordCharacter::SetView(bool ThirdPerson)
         }
 }
 
+void ADarkSwordCharacter::SetEquipmentStowed(bool bStowed)
+{
+    if (bEquipmentStowed == bStowed)
+        return;
+    bEquipmentStowed = bStowed;
+    GetMesh()->SetVisibility(!bStowed);
+    Blade->SetVisibility(!bStowed);
+    Shield->SetVisibility(!bStowed);
+}
+
 void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delta)
 {
     if (!Guarding && !bPalmMounted && GuardViewWeight==0.f && GripBlend==1.f) return;
@@ -146,7 +156,7 @@ void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delt
 AVillageGameMode::AVillageGameMode()
 {
     DefaultPawnClass=ADarkSwordCharacter::StaticClass();
-    HUDClass=ASwordPracticeHUD::StaticClass();
+    HUDClass=AHUD::StaticClass();
     PlayerControllerClass=AVillagePlayerController::StaticClass();
 }
 

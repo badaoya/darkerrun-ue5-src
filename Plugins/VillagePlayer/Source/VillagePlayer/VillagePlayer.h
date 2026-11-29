@@ -18,7 +18,7 @@ class APlayerStart;
 class USoundBase;
 
 UCLASS()
-class ADarkSwordCharacter : public ACharacter
+class VILLAGEPLAYER_API ADarkSwordCharacter : public ACharacter
 {
     GENERATED_BODY()
 public:
@@ -29,23 +29,33 @@ public:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Blade;
     void SetView(bool ThirdPerson);
     void UpdateGuardView(bool Guarding, float Pitch, float Delta);
+    void SetEquipmentStowed(bool bStowed);
 private:
     UPROPERTY() TObjectPtr<USceneComponent> ShieldGrip;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> Shield;
     FTransform GripBlendStart=FTransform::Identity;
     float GripBlend=1.f, GuardViewWeight=0.f;
-    bool bPalmMounted=false;
+    bool bPalmMounted=false, bEquipmentStowed=false;
 };
 
 UCLASS()
-class AVillagePlayerController : public APlayerController
+class VILLAGEPLAYER_API AVillagePlayerController : public APlayerController
 {
     GENERATED_BODY()
 public:
     virtual void OnPossess(APawn* InPawn) override;
     virtual void SetupInputComponent() override;
     virtual void PlayerTick(float DeltaSeconds) override;
+    const ADungeonDuel* GetDuel() const;
+    bool IsGuarding() const { return bGuardActive; }
+    bool IsSwinging() const { return bImpactPending || (ActiveAction && !Strike.IsNone()); }
+    bool ShouldShowHints() const { return bHints; }
+    bool IsThirdPersonView() const { return bThirdPerson; }
+protected:
+    virtual void UseDeparture();
+    virtual void QuitPractice();
+    void LowerShield();
 private:
-    friend class ASwordPracticeHUD;
     UPROPERTY() TObjectPtr<ADarkSwordCharacter> Fighter;
     UPROPERTY() TObjectPtr<USwordAnimation> Animation;
     UPROPERTY() TMap<FName,UAnimSequence*> Clips;
@@ -61,9 +71,7 @@ private:
     UPROPERTY() TArray<TObjectPtr<USoundBase>> SwingSounds;
     bool bGuardHeld=false, bGuardActive=false, bImpactPending=false, bTravelRequested=false;
     void UpdateExpedition();
-    void UseDeparture();
     void RaiseShield();
-    void LowerShield();
     void StrikeImpact();
     void UpdateMotion(float Delta);
     FName GroundClip(FName& Next,float& Fraction) const;
@@ -76,14 +84,13 @@ private:
     void LookHorizontal(float Axis);
     void LookVertical(float Axis);
     void ToggleHints();
-    void QuitPractice();
     FString ReelDir, AuditMode;
     int32 ReelFrame=0;
     void TickSwingAudit();
 };
 
 UCLASS()
-class AVillageGameMode : public AGameModeBase
+class VILLAGEPLAYER_API AVillageGameMode : public AGameModeBase
 {
     GENERATED_BODY()
 public:
@@ -93,14 +100,8 @@ public:
     virtual void StartPlay() override;
     bool bDungeon=false;
     FString ReturnResult;
+protected:
+    virtual bool UsesLegacyTavern() const { return true; }
 private:
     UPROPERTY() TObjectPtr<APlayerStart> TavernStart;
-};
-
-UCLASS()
-class ASwordPracticeHUD : public AHUD
-{
-    GENERATED_BODY()
-public:
-    virtual void DrawHUD() override;
 };

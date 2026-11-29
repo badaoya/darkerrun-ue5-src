@@ -35,6 +35,11 @@ ADungeonDuel::ADungeonDuel()
     PrimaryActorTick.bCanEverTick = true;
 }
 
+bool ADungeonDuel::IsEnemyAlive() const
+{
+    return IsValid(Enemy.Get()) && EnemyHP > 0;
+}
+
 void ADungeonDuel::Initialize(ADarkSwordCharacter* InPlayer)
 {
     if (!IsValid(InPlayer) || IsValid(Enemy)) return;

@@ -7,7 +7,7 @@ class UAnimSequence;
 
 // Ten cooked AO_Stand_Common / AO_Crouch_Common samples in source mesh space.
 UCLASS(BlueprintType)
-class UDarkAimSamples : public UDataAsset
+class VILLAGEPLAYER_API UDarkAimSamples : public UDataAsset
 {
     GENERATED_BODY()
 public:
@@ -16,7 +16,7 @@ public:
 };
 
 UCLASS(Transient)
-class USwordAnimation : public UAnimInstance
+class VILLAGEPLAYER_API USwordAnimation : public UAnimInstance
 {
     GENERATED_BODY()
 public:
