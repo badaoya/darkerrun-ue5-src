@@ -2,6 +2,7 @@
 #include "UI/DarkerUIStyle.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/SizeBox.h"
@@ -13,9 +14,10 @@ UVerticalBox* UDarkerModalWidget::MakePanel(float Width)
     SetIsFocusable(true);
     auto* Root = WidgetTree->ConstructWidget<UOverlay>();
     WidgetTree->RootWidget = Root;
-    auto* Shade = WidgetTree->ConstructWidget<UBorder>();
-    Shade->SetBrushColor(FLinearColor(.006f, .004f, .003f, .69f));
-    auto* ShadeSlot = Root->AddChildToOverlay(Shade);
+
+    auto* Vignette = WidgetTree->ConstructWidget<UImage>();
+    Vignette->SetBrush(DarkerUI::ImageBrush(TEXT("T_UI_Vignette_Scrim")));
+    auto* ShadeSlot = Root->AddChildToOverlay(Vignette);
     ShadeSlot->SetHorizontalAlignment(HAlign_Fill);
     ShadeSlot->SetVerticalAlignment(VAlign_Fill);
 
@@ -24,7 +26,8 @@ UVerticalBox* UDarkerModalWidget::MakePanel(float Width)
     auto* CenterSlot = Root->AddChildToOverlay(Size);
     CenterSlot->SetHorizontalAlignment(HAlign_Center);
     CenterSlot->SetVerticalAlignment(VAlign_Center);
-    auto* Border = DarkerUI::Frame(*WidgetTree, FMargin(25, 22), FLinearColor(.030f, .026f, .024f, .99f));
+
+    auto* Border = DarkerUI::ObsidianPanel(*WidgetTree, FMargin(28.f, 22.f));
     Size->AddChild(Border);
     auto* Rows = WidgetTree->ConstructWidget<UVerticalBox>();
     Border->AddChild(Rows);

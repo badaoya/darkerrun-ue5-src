@@ -5,6 +5,7 @@
 #include "DarkerStationPanelWidget.generated.h"
 
 enum class EHideoutStation : uint8;
+class UBorder;
 class UTextBlock;
 class UVerticalBox;
 
@@ -50,13 +51,17 @@ private:
     UPROPERTY() TObjectPtr<UButton> UpgradeButton;
     UPROPERTY() TObjectPtr<UButton> StarterButton;
     UPROPERTY() TObjectPtr<class UWidget> RealActions;
-    UPROPERTY() TObjectPtr<UWidget> UpgradePage;
-    UPROPERTY() TObjectPtr<UWidget> ForgePage;
-    UPROPERTY() TObjectPtr<UWidget> PageTabs;
+    UPROPERTY() TObjectPtr<class UWidget> UpgradePage;
+    UPROPERTY() TObjectPtr<class UWidget> ForgePage;
+    UPROPERTY() TObjectPtr<class UWidget> PageTabs;
     UPROPERTY() TObjectPtr<UButton> UpgradeTab;
     UPROPERTY() TObjectPtr<UButton> ForgeTab;
-    UPROPERTY() TObjectPtr<UTextBlock> ForgeMaterials;
+    UPROPERTY() TObjectPtr<UTextBlock> OreCountText;
+    UPROPERTY() TObjectPtr<UTextBlock> GoldCountText;
+    UPROPERTY() TObjectPtr<UTextBlock> HearthCountText;
+    UPROPERTY() TObjectPtr<UTextBlock> WardCountText;
     UPROPERTY() TObjectPtr<UTextBlock> ForgeStatus;
+    UPROPERTY() TArray<TObjectPtr<UBorder>> TierStepCards;
     UPROPERTY() TArray<TObjectPtr<UButton>> RecipeButtons;
     UPROPERTY() TArray<TObjectPtr<UTextBlock>> RecipeAvailability;
 };

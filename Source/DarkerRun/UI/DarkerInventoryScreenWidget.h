@@ -4,6 +4,7 @@
 #include "UI/DarkerModalWidget.h"
 #include "DarkerInventoryScreenWidget.generated.h"
 
+class UBorder;
 class UButton;
 class UCanvasPanel;
 class UTextBlock;
@@ -47,7 +48,10 @@ private:
 
     UPROPERTY() TMap<EDarkerContainer, TObjectPtr<UCanvasPanel>> Grids;
     UPROPERTY() TObjectPtr<UTextBlock> Weight;
+    UPROPERTY() TObjectPtr<UTextBlock> GoldText;
+    UPROPERTY() TObjectPtr<UTextBlock> SigilText;
     UPROPERTY() TObjectPtr<UTextBlock> EquipmentLabels;
+    UPROPERTY() TObjectPtr<UBorder> SelectedIconHost;
     UPROPERTY() TObjectPtr<UTextBlock> SelectedName;
     UPROPERTY() TObjectPtr<UTextBlock> SelectedInfo;
     UPROPERTY() TObjectPtr<UTextBlock> Message;

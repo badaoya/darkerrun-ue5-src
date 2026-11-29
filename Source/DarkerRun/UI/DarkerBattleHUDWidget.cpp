@@ -8,6 +8,8 @@
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
@@ -30,70 +32,125 @@ void UDarkerBattleHUDWidget::NativeOnInitialized()
         Slot->SetPosition(Offset);
         Slot->SetAutoSize(true);
     };
-    auto Meter = [this](UVerticalBox* Parent, FLinearColor Color, float Width, float Height)
+
+    auto BuildMeter = [this](float Width, float Height, const TCHAR* FillTex, TObjectPtr<UTextBlock>* OutLabel, float FontSize, TObjectPtr<USizeBox>* OutSizeBox = nullptr)
     {
         auto* Size = WidgetTree->ConstructWidget<USizeBox>();
         Size->SetWidthOverride(Width);
         Size->SetHeightOverride(Height);
+        if (OutSizeBox) *OutSizeBox = Size;
+
+        auto* Stack = WidgetTree->ConstructWidget<UOverlay>();
+        Size->AddChild(Stack);
+
+        auto* Housing = WidgetTree->ConstructWidget<UBorder>();
+        Housing->SetBrush(DarkerUI::BoxBrush(TEXT("T_UI_Bar_Frame"), 0.16f));
+        Housing->SetPadding(FMargin(7.f, 3.f));
+        auto* HousingSlot = Stack->AddChildToOverlay(Housing);
+        HousingSlot->SetHorizontalAlignment(HAlign_Fill);
+        HousingSlot->SetVerticalAlignment(VAlign_Fill);
+
         auto* Bar = WidgetTree->ConstructWidget<UProgressBar>();
-        Bar->SetWidgetStyle(DarkerUI::BarStyle(Color));
+        Bar->SetWidgetStyle(DarkerUI::TexturedBarStyle(FillTex));
         Bar->SetPercent(1.f);
-        Size->AddChild(Bar);
-        Parent->AddChildToVerticalBox(Size)->SetPadding(FMargin(0, 4, 0, 0));
-        return Bar;
+        Housing->AddChild(Bar);
+
+        if (FontSize > 0.f && OutLabel)
+        {
+            auto* Label = DarkerUI::Text(*WidgetTree, TEXT(""), FontSize, DarkerUI::Ink);
+            Label->SetJustification(ETextJustify::Center);
+            *OutLabel = Label;
+            auto* LabelSlot = Stack->AddChildToOverlay(Label);
+            LabelSlot->SetHorizontalAlignment(HAlign_Center);
+            LabelSlot->SetVerticalAlignment(VAlign_Center);
+        }
+        return TPair<USizeBox*, UProgressBar*>(Size, Bar);
     };
 
-    auto* PlayerPanel = DarkerUI::Frame(*WidgetTree, FMargin(15, 10));
-    auto* PlayerRows = WidgetTree->ConstructWidget<UVerticalBox>();
-    PlayerPanel->AddChild(PlayerRows);
-    VitalityText = DarkerUI::Text(*WidgetTree, TEXT("生命   100 / 100"), 15);
-    PlayerRows->AddChild(VitalityText);
-    Vitality = Meter(PlayerRows, DarkerUI::Health, 206, 9);
-    StaminaText = DarkerUI::Text(*WidgetTree, TEXT("体力"), 13, DarkerUI::Muted);
-    PlayerRows->AddChildToVerticalBox(StaminaText)
-        ->SetPadding(FMargin(0, 6, 0, 0));
-    Exertion = Meter(PlayerRows, DarkerUI::Stamina, 206, 6);
-    TierText = DarkerUI::Text(*WidgetTree, TEXT(""), 13, DarkerUI::Gold);
-    PlayerRows->AddChildToVerticalBox(TierText)->SetPadding(FMargin(0, 7, 0, 0));
-    Dock(PlayerPanel, {0, 1}, {0, 1}, {24, -24});
+    // Bottom-center Dark and Darker forged combat bar cluster (no clunky box!)
+    auto* PlayerCluster = WidgetTree->ConstructWidget<UVerticalBox>();
+    auto [VitalityBox, VitalityBar] = BuildMeter(368.f, 26.f, TEXT("T_UI_Bar_Fill_Health"), &VitalityText, 12.f);
+    Vitality = VitalityBar;
+    auto* VitSlot = PlayerCluster->AddChildToVerticalBox(VitalityBox);
+    VitSlot->SetHorizontalAlignment(HAlign_Center);
 
-    EnemyPanel = DarkerUI::Frame(*WidgetTree, FMargin(15, 8));
-    auto* EnemyRows = WidgetTree->ConstructWidget<UVerticalBox>();
-    EnemyPanel->AddChild(EnemyRows);
-    EnemyName = DarkerUI::Text(*WidgetTree, TEXT("石廊守卫"), 17, DarkerUI::Gold);
+    auto [StaminaBox, StaminaBar] = BuildMeter(308.f, 20.f, TEXT("T_UI_Bar_Fill_Stamina"), &StaminaText, 11.f);
+    Exertion = StaminaBar;
+    auto* StamSlot = PlayerCluster->AddChildToVerticalBox(StaminaBox);
+    StamSlot->SetHorizontalAlignment(HAlign_Center);
+    StamSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+
+    auto* TierRibbon = DarkerUI::RibbonFrame(*WidgetTree, FMargin(28.f, 3.f), FLinearColor(1.f, 1.f, 1.f, 0.68f));
+    TierText = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 12.f, DarkerUI::BrightGold);
+    TierText->SetJustification(ETextJustify::Center);
+    TierRibbon->AddChild(TierText);
+    auto* TierSlot = PlayerCluster->AddChildToVerticalBox(TierRibbon);
+    TierSlot->SetHorizontalAlignment(HAlign_Center);
+    TierSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+    Dock(PlayerCluster, {0.5f, 1.f}, {0.5f, 1.f}, {0.f, -18.f});
+
+    // Top-center Souls / Dark-and-Darker floating boss & enemy nameplate (no hard box!)
+    auto* EnemyBox = WidgetTree->ConstructWidget<UVerticalBox>();
+    EnemyPanel = EnemyBox;
+    auto* NameRibbon = DarkerUI::RibbonFrame(*WidgetTree, FMargin(48.f, 4.f));
+    EnemyName = DarkerUI::DisplayText(*WidgetTree, TEXT("石廊守卫"), 19.f, DarkerUI::BrightGold);
     EnemyName->SetJustification(ETextJustify::Center);
-    EnemyRows->AddChild(EnemyName);
-    EnemyVitality = Meter(EnemyRows, DarkerUI::Health, 258, 8);
-    Dock(EnemyPanel, {.5, 0}, {.5, 0}, {0, 26});
+    NameRibbon->AddChild(EnemyName);
+    auto* NameSlot = EnemyBox->AddChildToVerticalBox(NameRibbon);
+    NameSlot->SetHorizontalAlignment(HAlign_Center);
 
-    auto* Dot = DarkerUI::Frame(*WidgetTree, FMargin(0), DarkerUI::Ink, DarkerUI::Gold, 1.f);
+    auto [EnemyBarContainer, EnemyBar] = BuildMeter(360.f, 16.f, TEXT("T_UI_Bar_Fill_Health"), nullptr, 0.f, &EnemyBarSize);
+    EnemyVitality = EnemyBar;
+    auto* EBarSlot = EnemyBox->AddChildToVerticalBox(EnemyBarContainer);
+    EBarSlot->SetHorizontalAlignment(HAlign_Center);
+    EBarSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+
+    EnemySubtitle = DarkerUI::Text(*WidgetTree, TEXT(""), 13.f, DarkerUI::Gold);
+    EnemySubtitle->SetJustification(ETextJustify::Center);
+    auto* SubSlot = EnemyBox->AddChildToVerticalBox(EnemySubtitle);
+    SubSlot->SetHorizontalAlignment(HAlign_Center);
+    SubSlot->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
+    EnemySubtitle->SetVisibility(ESlateVisibility::Collapsed);
+    Dock(EnemyBox, {0.5f, 0.f}, {0.5f, 0.f}, {0.f, 22.f});
+
+    // Minimal ringed reticle visible over both dark crypts and bright snow/sky
+    auto* Dot = DarkerUI::Frame(*WidgetTree, FMargin(0), DarkerUI::BrightGold, FLinearColor(0.02f, 0.02f, 0.02f, 0.92f), 2.f);
     auto* DotSize = WidgetTree->ConstructWidget<USizeBox>();
-    DotSize->SetWidthOverride(4.f);
-    DotSize->SetHeightOverride(4.f);
+    DotSize->SetWidthOverride(5.f);
+    DotSize->SetHeightOverride(5.f);
     DotSize->AddChild(Dot);
-    Dock(DotSize, {.5, .5}, {.5, .5}, {0, 0});
+    Dock(DotSize, {0.5f, 0.5f}, {0.5f, 0.5f}, {0.f, 0.f});
 
-    EventPanel = DarkerUI::Frame(*WidgetTree, FMargin(15, 4), DarkerUI::Iron, DarkerUI::Gold, 12.f);
-    EventText = DarkerUI::Text(*WidgetTree, TEXT(""), 19, DarkerUI::Gold);
+    // Combat callout feathered ribbon
+    EventPanel = DarkerUI::RibbonFrame(*WidgetTree, FMargin(44.f, 6.f));
+    EventText = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 22.f, DarkerUI::BrightGold);
+    EventText->SetJustification(ETextJustify::Center);
     EventPanel->AddChild(EventText);
     EventPanel->SetVisibility(ESlateVisibility::Collapsed);
-    Dock(EventPanel, {.5, .5}, {.5, 1}, {0, -29});
+    Dock(EventPanel, {0.5f, 0.5f}, {0.5f, 1.f}, {0.f, -34.f});
 
-    PromptPanel = DarkerUI::Frame(*WidgetTree, FMargin(17, 7), DarkerUI::Iron, DarkerUI::Gold, 12.f);
-    PromptText = DarkerUI::Text(*WidgetTree, TEXT(""), 17);
+    // Interaction prompt feathered ribbon cleanly above bottom combat cluster
+    PromptPanel = DarkerUI::RibbonFrame(*WidgetTree, FMargin(44.f, 7.f));
+    PromptText = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 16.f, DarkerUI::Ink);
+    PromptText->SetJustification(ETextJustify::Center);
     PromptPanel->AddChild(PromptText);
     PromptPanel->SetVisibility(ESlateVisibility::Collapsed);
-    Dock(PromptPanel, {.5, 1}, {.5, 1}, {0, -55});
+    Dock(PromptPanel, {0.5f, 1.f}, {0.5f, 1.f}, {0.f, -102.f});
 
-    ExitPanel = DarkerUI::Frame(*WidgetTree, FMargin(15,9), DarkerUI::Iron, DarkerUI::Gold);
+    // Extraction countdown golden ribbon
+    ExitPanel = DarkerUI::RibbonFrame(*WidgetTree, FMargin(42.f, 10.f));
     auto* ExitRows = WidgetTree->ConstructWidget<UVerticalBox>();
     ExitPanel->AddChild(ExitRows);
-    ExitText = DarkerUI::Text(*WidgetTree, TEXT("撤离"), 18, DarkerUI::Gold);
+    ExitText = DarkerUI::DisplayText(*WidgetTree, TEXT("正在撤离"), 18.f, DarkerUI::BrightGold);
     ExitText->SetJustification(ETextJustify::Center);
     ExitRows->AddChild(ExitText);
-    ExitProgress = Meter(ExitRows, DarkerUI::Gold, 290, 8);
+    auto [ExitBarContainer, ExitBar] = BuildMeter(310.f, 14.f, TEXT("T_UI_Bar_Fill_Gold"), nullptr, 0.f);
+    ExitProgress = ExitBar;
+    auto* ExitBarSlot = ExitRows->AddChildToVerticalBox(ExitBarContainer);
+    ExitBarSlot->SetHorizontalAlignment(HAlign_Center);
+    ExitBarSlot->SetPadding(FMargin(0.f, 5.f, 0.f, 0.f));
     ExitPanel->SetVisibility(ESlateVisibility::Collapsed);
-    Dock(ExitPanel, {.5, 1}, {.5, 1}, {0, -108});
+    Dock(ExitPanel, {0.5f, 1.f}, {0.5f, 1.f}, {0.f, -158.f});
 }
 
 void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
@@ -107,7 +164,7 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
         LastHealth = Health;
         LastMaxHealth = MaxHealth;
         VitalityText->SetText(FText::FromString(FString::Printf(TEXT("生命   %d / %d"), Health, MaxHealth)));
-        Vitality->SetPercent(static_cast<float>(Health) / MaxHealth);
+        Vitality->SetPercent(static_cast<float>(Health) / FMath::Max(1, MaxHealth));
     }
     Exertion->SetPercent(Controller.GetStaminaFraction());
     const int32 MaxStamina = Attributes ? FMath::RoundToInt(Attributes->GetMaxStamina()) : 100;
@@ -115,14 +172,15 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
     if (Stamina != LastStamina)
     {
         LastStamina = Stamina;
-        StaminaText->SetText(FText::FromString(FString::Printf(TEXT("体力   %d / %d"), Stamina, MaxStamina)));
+        StaminaText->SetText(FText::FromString(FString::Printf(TEXT("体力  %d / %d"), Stamina, MaxStamina)));
     }
 
     const auto* Instance = Controller.GetGameInstance<UDarkerGameInstance>();
     if (Instance && Instance->GetHideoutTier() != LastTier)
     {
         LastTier = Instance->GetHideoutTier();
-        TierText->SetText(FText::FromString(FString::Printf(TEXT("Lv%d 营地  ·  %s"), Instance->GetHideoutTier(),
+        TierText->SetText(FText::FromString(FString::Printf(TEXT("%s   ◆   %s"),
+            *DarkerUI::TierName(Instance->GetHideoutTier()),
             *DarkerUI::Pouch(Instance->GetSafePouchDimensions()))));
     }
 
@@ -136,28 +194,41 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
     {
         if (Boss)
         {
+            EnemyBarSize->SetWidthOverride(480.f);
+            EnemyName->SetText(FText::FromString(TEXT("洞 穴 巨 魔")));
             const FText Hint = Boss->CombatHint();
-            const FString Phase = Boss->IsPhaseTwo() ? TEXT("二阶段") : TEXT("一阶段");
-            EnemyName->SetText(FText::FromString(TEXT("洞穴巨魔  ·  ") + Phase
-                + (Hint.IsEmpty() ? FString() : TEXT("  ·  ") + Hint.ToString())));
+            const FString Phase = Boss->IsPhaseTwo() ? TEXT("二阶段  ·  狂暴") : TEXT("一阶段");
+            EnemySubtitle->SetText(FText::FromString(Hint.IsEmpty() ? Phase : Phase + TEXT("  ·  ") + Hint.ToString()));
+            EnemySubtitle->SetVisibility(ESlateVisibility::HitTestInvisible);
         }
-        else if (const auto* Definition = Monster->GetDefinition())
-            EnemyName->SetText(Definition->DisplayName);
-        EnemyVitality->SetPercent(Monster->Combat->GetHP() / Monster->Combat->GetMaxHP());
+        else
+        {
+            EnemyBarSize->SetWidthOverride(330.f);
+            if (const auto* Definition = Monster->GetDefinition())
+                EnemyName->SetText(Definition->DisplayName);
+            EnemySubtitle->SetVisibility(ESlateVisibility::Collapsed);
+        }
+        EnemyVitality->SetPercent(Monster->Combat->GetHP() / FMath::Max(1.f, Monster->Combat->GetMaxHP()));
     }
     else if (bEnemyVisible)
+    {
+        EnemyBarSize->SetWidthOverride(330.f);
+        EnemyName->SetText(FText::FromString(TEXT("石廊守卫")));
+        EnemySubtitle->SetVisibility(ESlateVisibility::Collapsed);
         EnemyVitality->SetPercent(static_cast<float>(Duel->GetEnemyHealth()) / ADungeonDuel::MaxHealth);
+    }
 
     FString Event;
+    FLinearColor EventColor = DarkerUI::BrightGold;
     if (Attributes)
     {
         switch (Attributes->GetEvent())
         {
-        case EWeaponCombatEvent::Block: Event = TEXT("格挡"); break;
-        case EWeaponCombatEvent::InflictedHit: Event = TEXT("击中"); break;
-        case EWeaponCombatEvent::ReceivedHit: Event = TEXT("受击"); break;
-        case EWeaponCombatEvent::Deflected: Event = TEXT("弹刀"); break;
-        case EWeaponCombatEvent::GuardBroken: Event = TEXT("破防"); break;
+        case EWeaponCombatEvent::Block: Event = TEXT("格  挡"); EventColor = DarkerUI::BrightGold; break;
+        case EWeaponCombatEvent::InflictedHit: Event = TEXT("击  中"); EventColor = DarkerUI::Ink; break;
+        case EWeaponCombatEvent::ReceivedHit: Event = TEXT("受  击"); EventColor = DarkerUI::Crimson; break;
+        case EWeaponCombatEvent::Deflected: Event = TEXT("弹  刀"); EventColor = DarkerUI::Gold; break;
+        case EWeaponCombatEvent::GuardBroken: Event = TEXT("破  防"); EventColor = DarkerUI::Crimson; break;
         default: break;
         }
     }
@@ -165,18 +236,22 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
     {
         switch (Duel->GetLastEvent())
         {
-        case EDuelEvent::Blocked: Event = TEXT("格挡"); break;
-        case EDuelEvent::EnemyHit: Event = TEXT("击中"); break;
-        case EDuelEvent::PlayerHit: Event = TEXT("受击"); break;
+        case EDuelEvent::Blocked: Event = TEXT("格  挡"); EventColor = DarkerUI::BrightGold; break;
+        case EDuelEvent::EnemyHit: Event = TEXT("击  中"); EventColor = DarkerUI::Ink; break;
+        case EDuelEvent::PlayerHit: Event = TEXT("受  击"); EventColor = DarkerUI::Crimson; break;
         default: break;
         }
     }
-    if (Monster && Monster->Combat->GetEvent() == EWeaponCombatEvent::GuardBroken && (Event.IsEmpty() || Event == TEXT("击中")))
-        Event = TEXT("敌人破防");
+    if (Monster && Monster->Combat->GetEvent() == EWeaponCombatEvent::GuardBroken && (Event.IsEmpty() || Event == TEXT("击  中")))
+    {
+        Event = TEXT("敌 人 破 防");
+        EventColor = DarkerUI::BrightGold;
+    }
     if (Event != LastEvent)
     {
         LastEvent = Event;
         EventText->SetText(FText::FromString(Event));
+        EventText->SetColorAndOpacity(FSlateColor(EventColor));
         EventPanel->SetVisibility(Event.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
     }
 
@@ -193,6 +268,6 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
     if (Progress > 0.f)
     {
         ExitProgress->SetPercent(Progress);
-        ExitText->SetText(FText::FromString(FString::Printf(TEXT("正在撤离  %.1f 秒"), (1.f - Progress) * 3.f)));
+        ExitText->SetText(FText::FromString(FString::Printf(TEXT("正 在 撤 离   ·   %.1f 秒"), (1.f - Progress) * 3.f)));
     }
 }

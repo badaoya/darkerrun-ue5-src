@@ -13,6 +13,7 @@
 #include "Game/DarkerPlayerController.h"
 #include "Hideout/HideoutManagerActor.h"
 #include "Items/DarkerCraftingCatalog.h"
+#include "Items/DarkerItemCatalog.h"
 
 void UDarkerForgeButton::BindRecipe(FSimpleDelegate Action)
 {
@@ -25,55 +26,96 @@ void UDarkerForgeButton::Forge() { RecipeAction.ExecuteIfBound(); }
 void UDarkerStationPanelWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
-    auto* Rows = MakePanel(1010);
-    Title = DarkerUI::Text(*WidgetTree, TEXT(""), 29, DarkerUI::Gold);
-    Rows->AddChildToVerticalBox(Title)->SetPadding(FMargin(0, 0, 0, 14));
+    auto* Rows = MakePanel(1200.f);
+
+    // Header row: sculpted title + top tabs + close button
+    auto* TopBar = WidgetTree->ConstructWidget<UHorizontalBox>();
+    Rows->AddChildToVerticalBox(TopBar)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+
+    Title = DarkerUI::DisplayText(*WidgetTree, TEXT("三 级 打 造 台"), 27.f, DarkerUI::BrightGold);
+    auto* TitleSlot = TopBar->AddChildToHorizontalBox(Title);
+    TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    TitleSlot->SetVerticalAlignment(VAlign_Center);
 
     auto* Tabs = WidgetTree->ConstructWidget<UHorizontalBox>();
     PageTabs = Tabs;
-    Rows->AddChildToVerticalBox(Tabs)->SetPadding(FMargin(0, 0, 0, 13));
     UpgradeTab = DarkerUI::Button(*WidgetTree, TEXT("永久升级"));
     ForgeTab = DarkerUI::Button(*WidgetTree, TEXT("锻造单件"));
     ForgeTab->Rename(TEXT("M4ForgeTab"));
     UpgradeTab->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::ShowUpgrade);
     ForgeTab->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::ShowForge);
-    Tabs->AddChildToHorizontalBox(UpgradeTab)->SetPadding(FMargin(0, 0, 8, 0));
-    Tabs->AddChild(ForgeTab);
+    Tabs->AddChildToHorizontalBox(UpgradeTab)->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+    Tabs->AddChildToHorizontalBox(ForgeTab)->SetPadding(FMargin(0.f, 0.f, 14.f, 0.f));
+    TopBar->AddChildToHorizontalBox(Tabs)->SetVerticalAlignment(VAlign_Center);
 
+    auto* CloseButton = DarkerUI::Button(*WidgetTree, TEXT("关闭 (Esc)"));
+    CloseButton->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::Close);
+    TopBar->AddChildToHorizontalBox(CloseButton)->SetVerticalAlignment(VAlign_Center);
+
+    Rows->AddChildToVerticalBox(DarkerUI::FiligreeDivider(*WidgetTree, 14.f))
+        ->SetPadding(FMargin(0.f, 0.f, 0.f, 14.f));
+
+    // ================= TAB 1: 永久升级 =================
     auto* UpgradeRows = WidgetTree->ConstructWidget<UVerticalBox>();
     Rows->AddChild(UpgradeRows);
     UpgradePage = UpgradeRows;
-    auto* Sheet = DarkerUI::Frame(*WidgetTree, FMargin(16, 12), FLinearColor(.12f, .088f, .053f));
+
+    // 3-Tier Visual Progression Track
+    auto* Track = WidgetTree->ConstructWidget<UHorizontalBox>();
+    UpgradeRows->AddChildToVerticalBox(Track)->SetPadding(FMargin(0.f, 0.f, 0.f, 14.f));
+    const TCHAR* TierTitles[] = {TEXT("Lv1 · 简陋营地"), TEXT("Lv2 · 石砌铁匠铺"), TEXT("Lv3 · 秘铸密室")};
+    const TCHAR* TierPerks[] = {
+        TEXT("安全袋 2×2  ·  解锁 T1 铁质装备"),
+        TEXT("安全袋 2×3  ·  添置锻炉 · 解锁 T2 精钢重武"),
+        TEXT("安全袋 3×3  ·  秘炉铭纹 · 解锁 T3 词条神兵")
+    };
+    for (int32 T = 0; T < 3; ++T)
+    {
+        auto* StepCard = DarkerUI::InsetPanel(*WidgetTree, FMargin(16.f, 12.f));
+        auto* StepSlot = Track->AddChildToHorizontalBox(StepCard);
+        StepSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        StepSlot->SetPadding(FMargin(0.f, 0.f, T < 2 ? 12.f : 0.f, 0.f));
+        auto* Inner = WidgetTree->ConstructWidget<UVerticalBox>();
+        StepCard->AddChild(Inner);
+        Inner->AddChild(DarkerUI::DisplayText(*WidgetTree, TierTitles[T], 17.f, DarkerUI::BrightGold));
+        Inner->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree, TierPerks[T], 13.f, DarkerUI::Ink))
+            ->SetPadding(FMargin(0.f, 5.f, 0.f, 0.f));
+        TierStepCards.Add(StepCard);
+    }
+
+    auto* Sheet = DarkerUI::InsetPanel(*WidgetTree, FMargin(18.f, 14.f));
     auto* Info = WidgetTree->ConstructWidget<UVerticalBox>();
     Sheet->AddChild(Info);
     UpgradeRows->AddChild(Sheet);
-    TierLabel = DarkerUI::Text(*WidgetTree, TEXT(""), 22);
+    TierLabel = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 22.f, DarkerUI::BrightGold);
     Info->AddChild(TierLabel);
-    Details = DarkerUI::Text(*WidgetTree, TEXT(""), 16, DarkerUI::Ink);
-    Info->AddChildToVerticalBox(Details)->SetPadding(FMargin(0, 9, 0, 0));
+    Details = DarkerUI::Text(*WidgetTree, TEXT(""), 15.f, DarkerUI::Ink);
+    Info->AddChildToVerticalBox(Details)->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 
     auto* Actions = WidgetTree->ConstructWidget<UVerticalBox>();
     RealActions = Actions;
-    UpgradeRows->AddChildToVerticalBox(Actions)->SetPadding(FMargin(0,13,0,0));
-    UpgradeLabel = DarkerUI::Text(*WidgetTree, TEXT(""), 16);
+    UpgradeRows->AddChildToVerticalBox(Actions)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
+    UpgradeLabel = DarkerUI::Text(*WidgetTree, TEXT(""), 15.f, DarkerUI::Ink);
     Actions->AddChild(UpgradeLabel);
     auto* ActionButtons = WidgetTree->ConstructWidget<UHorizontalBox>();
-    Actions->AddChildToVerticalBox(ActionButtons)->SetPadding(FMargin(0,8,0,0));
+    Actions->AddChildToVerticalBox(ActionButtons)->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
     UpgradeButton = DarkerUI::Button(*WidgetTree, TEXT("升级营地"), true);
     UpgradeButton->Rename(TEXT("M2Upgrade"));
     UpgradeButton->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::RealUpgrade);
-    ActionButtons->AddChildToHorizontalBox(UpgradeButton)->SetPadding(FMargin(0,0,8,0));
+    ActionButtons->AddChildToHorizontalBox(UpgradeButton)->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
     StarterButton = DarkerUI::Button(*WidgetTree, TEXT("领取 T1 保底铁剑盾"));
     StarterButton->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::ClaimStarter);
     ActionButtons->AddChild(StarterButton);
-    Status = DarkerUI::Text(*WidgetTree, TEXT(""), 15, DarkerUI::Gold);
-    Actions->AddChild(Status);
+    Status = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 14.f, DarkerUI::BrightGold);
+    Actions->AddChildToVerticalBox(Status)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 
 #if !UE_BUILD_SHIPPING
-    UpgradeRows->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree, TEXT("开发预览 · 仅当前营地"), 14, DarkerUI::Muted))
-        ->SetPadding(FMargin(0, 15, 0, 7));
-    auto* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>();
-    UpgradeRows->AddChild(Buttons);
+    UpgradeRows->AddChildToVerticalBox(DarkerUI::FiligreeDivider(*WidgetTree, 10.f))
+        ->SetPadding(FMargin(0.f, 14.f, 0.f, 8.f));
+    auto* DevRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+    UpgradeRows->AddChild(DevRow);
+    auto* DevLabel = DarkerUI::Text(*WidgetTree, TEXT("营地外观预览  "), 13.f, DarkerUI::Muted);
+    DevRow->AddChildToHorizontalBox(DevLabel)->SetVerticalAlignment(VAlign_Center);
     auto* One = DarkerUI::Button(*WidgetTree, TEXT("预览 Lv1"));
     auto* Two = DarkerUI::Button(*WidgetTree, TEXT("预览 Lv2"));
     auto* Three = DarkerUI::Button(*WidgetTree, TEXT("预览 Lv3"));
@@ -83,20 +125,15 @@ void UDarkerStationPanelWidget::NativeOnInitialized()
     Two->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::PreviewTwo);
     Three->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::PreviewThree);
     for (auto* Item : {One, Two, Three})
-        Buttons->AddChildToHorizontalBox(Item)->SetPadding(FMargin(0, 0, 9, 0));
+        DevRow->AddChildToHorizontalBox(Item)->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
 #endif
 
+    // ================= TAB 2: 锻造单件 =================
     auto* ForgeRows = WidgetTree->ConstructWidget<UVerticalBox>();
     ForgePage = ForgeRows;
     Rows->AddChild(ForgeRows);
     BuildRecipes(*ForgeRows);
     ShowUpgrade();
-
-    auto* CloseButton = DarkerUI::Button(*WidgetTree, TEXT("关闭 (Esc)"));
-    CloseButton->OnClicked.AddDynamic(this, &UDarkerStationPanelWidget::Close);
-    auto* CloseSlot = Rows->AddChildToVerticalBox(CloseButton);
-    CloseSlot->SetHorizontalAlignment(HAlign_Right);
-    CloseSlot->SetPadding(FMargin(0, 16, 0, 0));
 }
 
 void UDarkerStationPanelWidget::SetStation(EHideoutStation Station)
@@ -105,7 +142,7 @@ void UDarkerStationPanelWidget::SetStation(EHideoutStation Station)
         && !Controller()->GetGameInstance<UDarkerGameInstance>()->IsLegacyQA();
     RealActions->SetVisibility(bShowActions ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     PageTabs->SetVisibility(bShowActions ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-    Title->SetText(FText::FromString(Station == EHideoutStation::Stash ? TEXT("永久仓箱") : TEXT("三级打造台")));
+    Title->SetText(FText::FromString(Station == EHideoutStation::Stash ? TEXT("永 久 仓 箱") : TEXT("三 级 打 造 台")));
     ShowUpgrade();
 }
 
@@ -113,8 +150,8 @@ void UDarkerStationPanelWidget::ShowUpgrade()
 {
     UpgradePage->SetVisibility(ESlateVisibility::Visible);
     ForgePage->SetVisibility(ESlateVisibility::Collapsed);
-    UpgradeTab->SetStyle(DarkerUI::ButtonStyle(false, true));
-    ForgeTab->SetStyle(DarkerUI::ButtonStyle(false));
+    UpgradeTab->SetStyle(DarkerUI::ButtonStyle(true, true));
+    ForgeTab->SetStyle(DarkerUI::ButtonStyle(false, false));
     if (Controller()) UpdateTier();
 }
 
@@ -122,25 +159,54 @@ void UDarkerStationPanelWidget::ShowForge()
 {
     UpgradePage->SetVisibility(ESlateVisibility::Collapsed);
     ForgePage->SetVisibility(ESlateVisibility::Visible);
-    UpgradeTab->SetStyle(DarkerUI::ButtonStyle(false));
-    ForgeTab->SetStyle(DarkerUI::ButtonStyle(false, true));
+    UpgradeTab->SetStyle(DarkerUI::ButtonStyle(false, false));
+    ForgeTab->SetStyle(DarkerUI::ButtonStyle(true, true));
     UpdateTier();
 }
 
 void UDarkerStationPanelWidget::BuildRecipes(UVerticalBox& Rows)
 {
-    ForgeMaterials = DarkerUI::Text(*WidgetTree, TEXT(""), 17, DarkerUI::Gold);
-    Rows.AddChildToVerticalBox(ForgeMaterials)->SetPadding(FMargin(0, 0, 0, 12));
+    // Resource Ribbon with inline real item icons!
+    auto* ResRibbon = DarkerUI::InsetPanel(*WidgetTree, FMargin(16.f, 8.f));
+    Rows.AddChildToVerticalBox(ResRibbon)->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
+    auto* ResRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+    ResRibbon->AddChild(ResRow);
+
+    auto AddResource = [&](FName ItemId, const TCHAR* Name, TObjectPtr<UTextBlock>& OutValue, bool bLast = false)
+    {
+        ResRow->AddChildToHorizontalBox(DarkerUI::ItemIconTile(*WidgetTree, ItemId, 24.f, false))
+            ->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
+        auto* NameTxt = DarkerUI::Text(*WidgetTree, Name, 14.f, DarkerUI::Muted);
+        auto* NameSlot = ResRow->AddChildToHorizontalBox(NameTxt);
+        NameSlot->SetVerticalAlignment(VAlign_Center);
+        NameSlot->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
+        OutValue = DarkerUI::DisplayText(*WidgetTree, TEXT("0"), 16.f, DarkerUI::BrightGold);
+        auto* ValSlot = ResRow->AddChildToHorizontalBox(OutValue);
+        ValSlot->SetVerticalAlignment(VAlign_Center);
+        ValSlot->SetPadding(FMargin(0.f, 0.f, bLast ? 0.f : 26.f, 0.f));
+    };
+    AddResource(TEXT("mat_iron_ore"), TEXT("铁矿"), OreCountText);
+    AddResource(TEXT("currency_gold"), TEXT("金币"), GoldCountText);
+    AddResource(TEXT("sigil_hearth"), TEXT("炉火铭纹"), HearthCountText);
+    AddResource(TEXT("sigil_ward"), TEXT("守护铭纹"), WardCountText, true);
+
     auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>();
     Rows.AddChild(Columns);
+
+    const TCHAR* ColHeaders[] = {TEXT("T1  ·  铁质基础（Lv1）"), TEXT("T2  ·  精钢重武（Lv2）"), TEXT("T3  ·  铭纹神兵（Lv3）")};
     for (int32 Tier = 1; Tier <= 3; ++Tier)
     {
-        auto* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-        auto* ColumnSlot = Columns->AddChildToHorizontalBox(Column);
+        auto* ColFrame = DarkerUI::InsetPanel(*WidgetTree, FMargin(10.f, 10.f));
+        auto* ColumnSlot = Columns->AddChildToHorizontalBox(ColFrame);
         ColumnSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-        ColumnSlot->SetPadding(FMargin(0, 0, Tier < 3 ? 10 : 0, 0));
-        Column->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree,
-            FString::Printf(TEXT("T%d  ·  营地 Lv%d"), Tier, Tier), 19, DarkerUI::Gold))->SetPadding(FMargin(0, 0, 0, 5));
+        ColumnSlot->SetPadding(FMargin(0.f, 0.f, Tier < 3 ? 10.f : 0.f, 0.f));
+
+        auto* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+        ColFrame->AddChild(Column);
+        auto* Header = DarkerUI::DisplayText(*WidgetTree, ColHeaders[Tier - 1], 16.f,
+            Tier == 3 ? DarkerUI::BrightGold : DarkerUI::Gold);
+        Column->AddChildToVerticalBox(Header)->SetPadding(FMargin(2.f, 0.f, 0.f, 8.f));
+
         for (const auto& Recipe : DarkerCrafting::Recipes())
         {
             if (Recipe.Tier != Tier) continue;
@@ -148,57 +214,100 @@ void UDarkerStationPanelWidget::BuildRecipes(UVerticalBox& Rows)
                 FName(*FString::Printf(TEXT("Forge_%s"), *Recipe.Product.ToString())));
             Button->SetStyle(DarkerUI::ButtonStyle(false));
             Button->BindRecipe(FSimpleDelegate::CreateWeakLambda(this, [this, Product = Recipe.Product] { ForgeItem(Product); }));
-            auto* Card = WidgetTree->ConstructWidget<UVerticalBox>();
-            auto* Content = CastChecked<UButtonSlot>(Button->AddChild(Card));
-            Content->SetPadding(FMargin(10, 6));
+
+            auto* HCard = WidgetTree->ConstructWidget<UHorizontalBox>();
+            auto* Content = CastChecked<UButtonSlot>(Button->AddChild(HCard));
+            Content->SetPadding(FMargin(8.f, 7.f));
             Content->SetHorizontalAlignment(HAlign_Fill);
-            auto* Label = DarkerUI::Text(*WidgetTree, DarkerItems::Name(Recipe.Product), 17);
+
+            // Real 44x44 rarity-framed equipment icon on the left!
+            auto* IconWidget = DarkerUI::ItemIconTile(*WidgetTree, Recipe.Product, 44.f, true);
+            auto* IconSlot = HCard->AddChildToHorizontalBox(IconWidget);
+            IconSlot->SetVerticalAlignment(VAlign_Center);
+            IconSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+
+            auto* InfoCol = WidgetTree->ConstructWidget<UVerticalBox>();
+            auto* InfoSlot = HCard->AddChildToHorizontalBox(InfoCol);
+            InfoSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+            InfoSlot->SetVerticalAlignment(VAlign_Center);
+
+            const auto* Def = DarkerItems::Find(Recipe.Product);
+            const FLinearColor Rarity = Def ? DarkerItems::RarityColor(Def->Rarity) : DarkerUI::Ink;
+            auto* TopLine = WidgetTree->ConstructWidget<UHorizontalBox>();
+            InfoCol->AddChild(TopLine);
+            auto* Label = DarkerUI::DisplayText(*WidgetTree, DarkerItems::Name(Recipe.Product), 15.f, Rarity);
+            auto* LabelSlot = TopLine->AddChildToHorizontalBox(Label);
+            LabelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+            LabelSlot->SetVerticalAlignment(VAlign_Center);
+            auto* Availability = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 11.f, DarkerUI::Gold);
+            auto* AvailSlot = TopLine->AddChildToHorizontalBox(Availability);
+            AvailSlot->SetVerticalAlignment(VAlign_Center);
+            AvailSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
+
             FString Cost = FString::Printf(TEXT("铁矿 %d  ·  金币 %d"), Recipe.Ore, Recipe.Gold);
             if (!Recipe.Sigil.IsNone())
-                Cost += TEXT("  ·  ") + DarkerItems::Name(Recipe.Sigil) + TEXT(" ×1");
-            Card->AddChild(Label);
-            Card->AddChild(DarkerUI::Text(*WidgetTree, Cost, 13, DarkerUI::Ink));
+                Cost += TEXT("  ·  ") + DarkerItems::Name(Recipe.Sigil) + TEXT("×1");
+            InfoCol->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree, Cost, 12.f, DarkerUI::Ink))
+                ->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
+
             if (!Recipe.Affix.Id.IsNone())
-                Card->AddChild(DarkerUI::Text(*WidgetTree, DarkerCrafting::AffixText(Recipe.Affix), 14, DarkerUI::Gold));
-            auto* Availability = DarkerUI::Text(*WidgetTree, TEXT(""), 13, DarkerUI::Muted);
-            Card->AddChild(Availability);
-            Column->AddChildToVerticalBox(Button)->SetPadding(FMargin(0, 0, 0, 5));
+            {
+                InfoCol->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree,
+                    TEXT("◆ ") + DarkerCrafting::AffixText(Recipe.Affix), 12.f, DarkerUI::BrightGold))
+                    ->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
+            }
+
+            Column->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
             RecipeButtons.Add(Button);
             RecipeAvailability.Add(Availability);
         }
     }
-    ForgeStatus = DarkerUI::Text(*WidgetTree, TEXT(""), 16, DarkerUI::Gold);
-    Rows.AddChildToVerticalBox(ForgeStatus)->SetPadding(FMargin(0, 9, 0, 0));
+
+    ForgeStatus = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 15.f, DarkerUI::BrightGold);
+    Rows.AddChildToVerticalBox(ForgeStatus)->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
 }
 
 void UDarkerStationPanelWidget::UpdateTier()
 {
     const auto* Instance = Controller()->GetGameInstance<UDarkerGameInstance>();
     const int32 Tier = Instance->GetHideoutTier();
-    TierLabel->SetText(FText::FromString(DarkerUI::TierName(Tier)));
-    Details->SetText(FText::FromString(FString::Printf(TEXT("%s  ·  解锁至 T%d 配方"),
+    TierLabel->SetText(FText::FromString(FString::Printf(TEXT("当前等级：%s"), *DarkerUI::TierName(Tier))));
+    Details->SetText(FText::FromString(FString::Printf(TEXT("%s   ◆   已解锁至 T%d 锻造配方"),
         *DarkerUI::Pouch(Instance->GetSafePouchDimensions()), Tier)));
+
+    for (int32 T = 0; T < TierStepCards.Num(); ++T)
+    {
+        const bool bReached = (T + 1) <= Tier;
+        TierStepCards[T]->SetBrush(DarkerUI::BoxBrush(
+            bReached ? TEXT("T_UI_Btn_Iron_Hover") : TEXT("T_UI_Panel_Inset"), 0.18f,
+            bReached ? FLinearColor::White : FLinearColor(0.55f, 0.52f, 0.50f, 0.85f)));
+    }
+
     const auto& Save = Instance->GetProgress();
     const FIntPoint Cost = UDarkerSaveGame::UpgradeCost(Save.HideoutTier);
     UpgradeLabel->SetText(FText::FromString(Cost.X > 0
-        ? FString::Printf(TEXT("%s  ·  解锁 T%d 锻造\n%s → %s\n%d 枚铭纹 + %d 金币  ·  持有 %d 枚铭纹 / %d 金币"),
+        ? FString::Printf(TEXT("下一阶段：%s  ·  解锁 T%d 锻造  ·  %s → %s\n升级所需：%d 枚铭纹 + %d 金币   （当前持有 %d 枚铭纹 / %d 金币）"),
             *DarkerUI::TierName(Save.HideoutTier + 1),
             Save.HideoutTier + 1, *DarkerUI::Pouch(Save.GetSafePouchDimensions()), *DarkerUI::Pouch(Save.GetSafePouchDimensions(Save.HideoutTier + 1)),
             Cost.X, Cost.Y, Save.Sigils, Save.Gold)
-        : TEXT("营地已升至 Lv3。")));
+        : TEXT("营地已升至最高等级 Lv3 秘铸密室，全部 T1–T3 配方与 3×3 安全袋已解锁。")));
     UpgradeButton->SetIsEnabled(Cost.X > 0 && Save.Sigils >= Cost.X && Save.Gold >= Cost.Y);
     StarterButton->SetIsEnabled(!Save.Inventory.HasMainHand());
+
     const auto Count = [&Save](FName Name) { return DarkerCrafting::CountMaterials(Save.Inventory, Name); };
-    ForgeMaterials->SetText(FText::FromString(FString::Printf(
-        TEXT("仓库 / 背包  ·  铁矿 %d  ·  金币 %d  ·  炉火铭纹 %d  ·  守护铭纹 %d"),
-        Count(TEXT("mat_iron_ore")), Count(TEXT("currency_gold")), Count(TEXT("sigil_hearth")), Count(TEXT("sigil_ward")))));
+    OreCountText->SetText(FText::AsNumber(Count(TEXT("mat_iron_ore"))));
+    GoldCountText->SetText(FText::AsNumber(Count(TEXT("currency_gold"))));
+    HearthCountText->SetText(FText::AsNumber(Count(TEXT("sigil_hearth"))));
+    WardCountText->SetText(FText::AsNumber(Count(TEXT("sigil_ward"))));
+
     const auto Catalog = DarkerCrafting::Recipes();
     for (int32 Index = 0; Index < Catalog.Num(); ++Index)
     {
         const FString Missing = DarkerCrafting::MissingMaterials(Catalog[Index], Save.Inventory, Save.HideoutTier);
-        RecipeAvailability[Index]->SetText(FText::FromString(Missing.IsEmpty() ? TEXT("打造") : Missing));
-        RecipeAvailability[Index]->SetColorAndOpacity(Missing.IsEmpty() ? DarkerUI::Gold : DarkerUI::Muted);
-        RecipeButtons[Index]->SetIsEnabled(Missing.IsEmpty());
+        const bool bReady = Missing.IsEmpty();
+        RecipeAvailability[Index]->SetText(FText::FromString(bReady ? TEXT("锻造") : Missing));
+        RecipeAvailability[Index]->SetColorAndOpacity(bReady ? DarkerUI::BrightGold : DarkerUI::Crimson);
+        RecipeButtons[Index]->SetIsEnabled(bReady);
     }
 }
 
@@ -206,7 +315,8 @@ void UDarkerStationPanelWidget::ForgeItem(FName Product)
 {
     FString Error;
     const bool bCrafted = Controller()->GetGameInstance<UDarkerGameInstance>()->ForgeItem(Product, Error);
-    ForgeStatus->SetText(FText::FromString(bCrafted ? TEXT("已打造 ") + DarkerItems::Name(Product) : Error));
+    ForgeStatus->SetText(FText::FromString(bCrafted ? TEXT("◆ 锻造成功：") + DarkerItems::Name(Product) : Error));
+    ForgeStatus->SetColorAndOpacity(bCrafted ? DarkerUI::BrightGold : DarkerUI::Crimson);
     UpdateTier();
 }
 
@@ -214,7 +324,8 @@ void UDarkerStationPanelWidget::RealUpgrade()
 {
     FString Error;
     const bool bUpgraded = Controller()->UpgradeHideout(Error);
-    Status->SetText(FText::FromString(bUpgraded ? TEXT("营地已升级，安全袋已扩容。") : Error));
+    Status->SetText(FText::FromString(bUpgraded ? TEXT("◆ 营地已晋升，安全袋已扩容。") : Error));
+    Status->SetColorAndOpacity(bUpgraded ? DarkerUI::BrightGold : DarkerUI::Crimson);
     UpdateTier();
 }
 
@@ -222,7 +333,8 @@ void UDarkerStationPanelWidget::ClaimStarter()
 {
     FString Error;
     const bool bGranted = Controller()->GetGameInstance<UDarkerGameInstance>()->ClaimStarter(Error);
-    Status->SetText(FText::FromString(bGranted ? TEXT("已领取一套铁剑盾。") : Error));
+    Status->SetText(FText::FromString(bGranted ? TEXT("◆ 已领取一套 T1 保底铁剑盾。") : Error));
+    Status->SetColorAndOpacity(bGranted ? DarkerUI::BrightGold : DarkerUI::Crimson);
     UpdateTier();
 }
 
