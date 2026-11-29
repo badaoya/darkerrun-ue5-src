@@ -55,6 +55,7 @@ protected:
     void ConfigureCombatBody(FName Bone, FVector Extents, FVector Offset);
 private:
     void ReactToCombat(EWeaponCombatEvent Event);
+    void UpdatePlankShieldView(bool bFirstPerson);
     UPROPERTY() TObjectPtr<UBoxComponent> TorsoTarget;
     UPROPERTY() TObjectPtr<UBoxComponent> GuardTarget;
     UPROPERTY() TObjectPtr<UWeaponAnimProfile> WeaponProfile;
@@ -64,6 +65,7 @@ private:
     float GripBlend=1.f, GuardViewWeight=0.f;
     bool bPalmMounted=false, bEquipmentStowed=false;
     bool bHasMainHand=true, bHasOffHand=true;
+    bool bPlankShieldMounted=false;
 };
 
 UCLASS()

@@ -30,11 +30,11 @@ void UWeaponTraceComponent::SetProfile(UWeaponAnimProfile* Value)
     Profile = Value;
 }
 
-void UWeaponTraceComponent::SetGuarding(bool bGuarding, bool bWithShield)
+void UWeaponTraceComponent::SetGuarding(bool bGuarding, bool bWithShield, const FTransform* ShieldMount)
 {
     Attributes->SetGuarding(bGuarding);
     bShield = bWithShield;
-    UpdateGuardShape();
+    UpdateGuardShape(ShieldMount);
 }
 
 void UWeaponTraceComponent::BeginSwing(UAnimInstance* InAnimation, UAnimMontage* InMontage, const FWeaponAttack& Attack, float Multiplier)
@@ -83,7 +83,7 @@ void UWeaponTraceComponent::CloseSwing()
     bSoundPlayed = false;
 }
 
-void UWeaponTraceComponent::UpdateGuardShape()
+void UWeaponTraceComponent::UpdateGuardShape(const FTransform* ShieldMount)
 {
     auto* Prop = bShield ? Shield.Get() : Blade.Get();
     if (!Attributes->IsGuarding() || !Prop || !Prop->GetStaticMesh())
@@ -92,8 +92,18 @@ void UWeaponTraceComponent::UpdateGuardShape()
         return;
     }
     const FBox Bounds = Prop->GetStaticMesh()->GetBoundingBox();
-    GuardShape->AttachToComponent(Prop, FAttachmentTransformRules::SnapToTargetIncludingScale);
-    GuardShape->SetRelativeLocation(Bounds.GetCenter());
+    const FTransform BoxCenter(Bounds.GetCenter());
+    if (bShield && ShieldMount)
+    {
+        // Follow the wrist from the authored mount without inheriting first-person presentation offsets.
+        GuardShape->AttachToComponent(Prop->GetAttachParent(), FAttachmentTransformRules::SnapToTargetIncludingScale);
+        GuardShape->SetRelativeTransform(BoxCenter * *ShieldMount);
+    }
+    else
+    {
+        GuardShape->AttachToComponent(Prop, FAttachmentTransformRules::SnapToTargetIncludingScale);
+        GuardShape->SetRelativeTransform(BoxCenter);
+    }
     GuardShape->SetBoxExtent(Bounds.GetExtent() + FVector(2.f));
     GuardShape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 }

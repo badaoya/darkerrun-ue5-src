@@ -22,7 +22,7 @@ public:
     void Configure(UStaticMeshComponent* Blade, UStaticMeshComponent* Shield, UBoxComponent* GuardShape,
         UCombatAttributeComponent* Attributes);
     void SetProfile(UWeaponAnimProfile* Value);
-    void SetGuarding(bool bGuarding, bool bShield);
+    void SetGuarding(bool bGuarding, bool bShield, const FTransform* ShieldMount = nullptr);
     void BeginSwing(UAnimInstance* Animation, UAnimMontage* Montage, const FWeaponAttack& Attack, float DamageMultiplier = 1.f);
     void CloseSwing();
     bool IsContactWindowOpen() const { return bWindowOpen; }
@@ -36,7 +36,7 @@ protected:
     void TickComponent(float Delta, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
 
 private:
-    void UpdateGuardShape();
+    void UpdateGuardShape(const FTransform* ShieldMount);
     void AlignBetweenHands();
     void SweepBlade(const FTransform& Previous, const FTransform& Current);
     bool ResolveContact(const FHitResult& Hit);

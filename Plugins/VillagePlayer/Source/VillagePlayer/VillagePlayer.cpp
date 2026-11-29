@@ -22,6 +22,14 @@
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, VillagePlayer)
 
+namespace
+{
+const FRotator PlankShieldRotation(0, 55, 0);
+constexpr double PlankShieldScale = .83;
+const FVector PlankShieldLocation = PlankShieldRotation.RotateVector(FVector(0, -13, 0) * PlankShieldScale);
+const FTransform PlankShieldMount(PlankShieldRotation, PlankShieldLocation, FVector(PlankShieldScale));
+}
+
 ADarkSwordCharacter::ADarkSwordCharacter()
 {
     // BP_PlayerCharacter, build 10817.
@@ -134,16 +142,16 @@ void ADarkSwordCharacter::MountWeapon(UWeaponAnimProfile* Profile, bool bOffHand
 
 void ADarkSwordCharacter::MountShield(FName ItemId)
 {
+    bPlankShieldMounted = false;
     if (ItemId == TEXT("t3_plank_shield"))
     {
         static const TCHAR* Path = TEXT("/Game/YI_NPC/Meshes/Giant_Shared/Weapons/SM_Giant_PlankShield.SM_Giant_PlankShield");
         auto* Plank = LoadObject<UStaticMesh>(nullptr, Path);
         if (Plank)
         {
-            const FRotator Rotation(0, 55, 0);
-            const FVector Scale(.83, .83, .83);
+            bPlankShieldMounted = true;
             Shield->SetStaticMesh(Plank);
-            Shield->SetRelativeTransform(FTransform(Rotation, Rotation.RotateVector(FVector(0, -13, 0) * Scale), Scale));
+            Shield->SetRelativeTransform(PlankShieldMount);
             return;
         }
     }
@@ -185,7 +193,7 @@ UAnimMontage* ADarkSwordCharacter::StartWeaponSwing(const FWeaponAttack& Attack,
 
 void ADarkSwordCharacter::SetWeaponGuard(bool bActive)
 {
-    WeaponTrace->SetGuarding(bActive, HasOffHand());
+    WeaponTrace->SetGuarding(bActive, HasOffHand(), bPlankShieldMounted ? &PlankShieldMount : nullptr);
 }
 
 void ADarkSwordCharacter::ReactToCombat(EWeaponCombatEvent Event)
@@ -240,6 +248,7 @@ void ADarkSwordCharacter::SetView(bool ThirdPerson)
             const bool Visible=ThirdPerson || !HeadPart;
             for (int32 LOD=0; LOD<Skin->GetLODNum(); ++LOD) Body->ShowMaterialSection(I,I,Visible,LOD);
         }
+    UpdatePlankShieldView(!ThirdPerson);
 }
 
 void ADarkSwordCharacter::SetEquipmentStowed(bool bStowed)
@@ -264,7 +273,11 @@ void ADarkSwordCharacter::SetEquippedHands(bool bMainHand, bool bOffHand)
 
 void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delta, bool bAdjustCamera)
 {
-    if (!Guarding && !bPalmMounted && GuardViewWeight==0.f && GripBlend==1.f) return;
+    if (!Guarding && !bPalmMounted && GuardViewWeight==0.f && GripBlend==1.f)
+    {
+        UpdatePlankShieldView(bAdjustCamera);
+        return;
+    }
     auto* Body=GetMesh();
     constexpr float BlendDuration=.18f; // Match the upper body's guard animation blend.
     GuardViewWeight=FMath::FInterpConstantTo(GuardViewWeight,Guarding?1.f:0.f,Delta,1.f/BlendDuration);
@@ -299,6 +312,18 @@ void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delt
         Current.Blend(GripBlendStart,Target,FMath::SmoothStep(0.f,1.f,GripBlend));
         ShieldGrip->SetRelativeTransform(Current);
     }
+    UpdatePlankShieldView(bAdjustCamera);
+}
+
+void ADarkSwordCharacter::UpdatePlankShieldView(bool bFirstPerson)
+{
+    if (!bPlankShieldMounted) return;
+    const double RestWeight = bFirstPerson ? 1. - FMath::SmoothStep(0.f, 1.f, GuardViewWeight) : 0.;
+    // Express the lowered carry in player space so the shield stays in the lower-left as the wrist animates.
+    const FVector WorldOffset = GetActorRightVector() * -20. + FVector(0., 0., -17.);
+    const FVector LocalOffset = ShieldGrip->GetComponentTransform().InverseTransformVectorNoScale(WorldOffset);
+    Shield->SetRelativeLocation(PlankShieldLocation + LocalOffset * RestWeight);
+    Shield->SetRelativeScale3D(FVector(PlankShieldScale * FMath::Lerp(1., .86, RestWeight)));
 }
 
 AVillageGameMode::AVillageGameMode()

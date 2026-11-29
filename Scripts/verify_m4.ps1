@@ -13,6 +13,7 @@ $out = Join-Path $root 'QA\M4'
 $run = Join-Path $out $id
 $runtime = Join-Path $root "Saved\M4\QAUser\$id"
 $desktop = $env:DARKERRUN_QA_DESKTOP
+$prohibitedPattern = '(?im)^.*(?:Fatal error|ensure condition|Log\w+: Error:|Failed to load.*Material|SkipPackage:\s*/Game/Items/Icons\b).*$'
 $report = [ordered]@{
     passed=$false; run=$id; profile=$saveProfile; phase=$Phase; desktop=$desktop
     startedUtc=[datetime]::UtcNow.ToString('o'); isolatedDesktopVerified=$false
@@ -93,7 +94,7 @@ try {
         $attempt.gpu5070 = $chosen.Success -and $contents -match ('LogD3D12RHI: Found D3D12 adapter ' +
             $chosen.Groups[1].Value + ': NVIDIA GeForce RTX 5070')
         $attempt.passed = $contents.Contains("M4 QA $name PASS:")
-        $attempt.prohibited = @([regex]::Matches($contents, '(?im)^.*(?:Fatal error|ensure condition|Log\w+: Error:|Failed to load.*Material).*$') |
+        $attempt.prohibited = @([regex]::Matches($contents, $prohibitedPattern) |
             ForEach-Object Value)
         $attempt.screenshots = @()
         foreach ($image in Get-ChildItem -LiteralPath $capture -Filter '*.png') {
@@ -105,8 +106,13 @@ try {
                 }
             } finally { $bitmap.Dispose() }
         }
+        if ($name -eq 'prison') {
+            $attempt.missingScreenshots = @('04_prison_expedition.png','06_cave_troll_loot_and_extract.png' |
+                Where-Object { -not (Test-Path -LiteralPath (Join-Path $capture $_) -PathType Leaf) })
+        }
         $report.phases += $attempt
-        if ($attempt.exitCode -or $attempt.residual -or -not $attempt.gpu5070 -or -not $attempt.passed -or $attempt.prohibited.Count) {
+        if ($attempt.exitCode -or $attempt.residual -or -not $attempt.gpu5070 -or -not $attempt.passed -or
+            $attempt.prohibited.Count -or $attempt.missingScreenshots.Count) {
             $report.errors += "$name failed. See $log."
             if ($Phase -eq 'all') { break }
             continue
@@ -131,9 +137,12 @@ try {
             ('-abslog="{0}"' -f $log))) $log
         $report.tests = @(Select-String -LiteralPath $log -Encoding UTF8 -Pattern 'Test Completed.*Result=.*DarkerRun\.' |
             ForEach-Object Line)
+        $report.automation = $result
+        $report.automation.prohibited = @([regex]::Matches((Get-Content -LiteralPath $log -Raw -Encoding UTF8), $prohibitedPattern) |
+            ForEach-Object Value)
         $successes = @($report.tests -match 'LogAutomationController: Display: Test Completed.*Result=\{(?:Success|\u6210\u529F)\}')
-        if ($result.exitCode -or $result.residual -or $report.tests.Count -lt 8 -or $successes.Count -ne $report.tests.Count) {
-            $report.errors += "One or more of the eight automation tests failed. See $log."
+        if ($result.exitCode -or $result.residual -or $report.tests.Count -lt 9 -or $successes.Count -ne $report.tests.Count -or $result.prohibited.Count) {
+            $report.errors += "Expected at least nine passing automation tests and a clean log. See $log."
         }
     }
     if ($Phase -eq 'all') {

@@ -1,10 +1,15 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "CombatAttributeComponent.h"
+#include "Components/BoxComponent.h"
 #include "Core/DarkerGameInstance.h"
 #include "Core/DarkerSaveGame.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Items/DarkerCraftingCatalog.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "Monsters/CaveTrollBossCharacter.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDarkerForgeTest, "DarkerRun.M4.ForgeRecipesAndSavedAffixes",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
@@ -96,6 +101,77 @@ bool FDarkerForgeRollbackTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Iron ore is intact"), Game->GetInventory().Stash.Count(TEXT("mat_iron_ore")), 20);
     TestEqual(TEXT("Hearth sigils are intact"), Game->GetInventory().Stash.Count(TEXT("sigil_hearth")), 2);
     TestEqual(TEXT("Gold is intact"), Game->GetProgress().Gold, (100 + 30 - 2) * 200);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDarkerTrollLeashTest, "DarkerRun.M4.CaveTrollLeashRecovery",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FDarkerTrollLeashTest::RunTest(const FString& Parameters)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); };
+
+    auto* Floor = World->SpawnActor<AActor>();
+    auto* Box = NewObject<UBoxComponent>(Floor);
+    Floor->SetRootComponent(Box);
+    Box->SetBoxExtent(FVector(6000., 1000., 50.));
+    Box->SetCollisionProfileName(TEXT("BlockAll"));
+    Box->SetWorldLocation(FVector(0., 0., -50.));
+    Box->RegisterComponent();
+
+    const FVector Anchor(0., 0., ACaveTrollBossCharacter::CapsuleHalfHeight + 2.);
+    auto* Troll = World->SpawnActor<ACaveTrollBossCharacter>(Anchor, FRotator::ZeroRotator);
+    auto* Player = World->SpawnActor<ADarkSwordCharacter>(Anchor + FVector(3000., 0., 0.), FRotator::ZeroRotator);
+    auto* Controller = World->SpawnActor<APlayerController>();
+    if (!TestNotNull(TEXT("Spawn Boss"), Troll) || !TestNotNull(TEXT("Spawn player"), Player)
+        || !TestNotNull(TEXT("Spawn controller"), Controller)) return false;
+    Controller->Possess(Player);
+    // This transient world does not run the controller's actor initialization.
+    World->AddController(Controller);
+    if (!TestEqual(TEXT("Boss can resolve the test player"), UGameplayStatics::GetPlayerPawn(World, 0),
+        static_cast<APawn*>(Player))) return false;
+    Player->Combat->Initialize(100.f, 100.f, 100.f);
+    if (!TestTrue(TEXT("Initialize Boss with its real animations"), Troll->InitializeBoss())) return false;
+
+    auto PlaceTrollBeyondLeash = [&]()
+    {
+        Troll->SetActorLocation(Anchor + FVector(2350., 0., 0.), false, nullptr, ETeleportType::ResetPhysics);
+        Troll->GetCharacterMovement()->StopMovementImmediately();
+        Troll->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    };
+    auto TickTroll = [&]()
+    {
+        constexpr float Step = 1.f / 60.f;
+        Troll->Tick(Step);
+        auto* Movement = Troll->GetCharacterMovement();
+        Movement->TickComponent(Step, LEVELTICK_All, &Movement->PrimaryComponentTick);
+    };
+    auto DistanceHome = [&]() { return FVector::Dist2D(Troll->GetActorLocation(), Anchor); };
+
+    // Even with a visible player ahead, the Troll must walk inward before it can chase again.
+    PlaceTrollBeyondLeash();
+    for (int32 Frame = 0; Frame < 120; ++Frame) TickTroll();
+    TestTrue(TEXT("Past 22m, the Troll walks inward and faces home"),
+        DistanceHome() < 2200. && Troll->GetActorForwardVector().X < -.9);
+    double Closest = DistanceHome();
+    for (int32 Frame = 0; Frame < 240; ++Frame)
+    {
+        TickTroll();
+        Closest = FMath::Min(Closest, DistanceHome());
+    }
+    TestTrue(TEXT("The Troll crosses 18m before turning and chasing the visible player again"),
+        Closest <= 1800. && DistanceHome() > Closest + 40. && Troll->GetActorForwardVector().X > .9);
+
+    // With no target in range it must continue past the 18m threshold and settle near the spawn.
+    Player->SetActorLocation(Anchor + FVector(5000., 0., 0.));
+    PlaceTrollBeyondLeash();
+    for (int32 Frame = 0; Frame < 1320; ++Frame) TickTroll();
+    TestTrue(TEXT("With no player in range the Troll stops within two meters of its spawn"),
+        DistanceHome() <= 200. && Troll->GetVelocity().IsNearlyZero());
+
+    Player->SetActorLocation(Troll->GetActorLocation() + FVector(240., 0., 0.));
+    TickTroll();
+    TestFalse(TEXT("A player who approaches the returned Troll triggers an attack"), Troll->CombatHint().IsEmpty());
     return true;
 }
 #endif

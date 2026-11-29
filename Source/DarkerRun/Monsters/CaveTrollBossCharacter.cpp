@@ -20,6 +20,10 @@ constexpr float FirstWindup = 1.2f;
 constexpr float FollowupWindup = .87f;
 constexpr float SlamRadius = 300.f;
 constexpr float Recovery = 1.f;
+constexpr double LeashRadius = 2200.;
+constexpr double ReengageRadius = 1800.;
+constexpr double HomeRadius = 200.;
+constexpr float WalkSpeed = 116.f;
 
 UAnimSequence* Clip(const TCHAR* Name)
 {
@@ -229,12 +233,20 @@ void ACaveTrollBossCharacter::Tick(float Delta)
         return;
     }
     auto* Player = Cast<ADarkSwordCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
-    if (!Player || Player->Combat->GetHP() <= 0.f) return;
+    const bool bPlayerAlive = Player && Player->Combat->GetHP() > 0.f;
     if (Action == EAction::Slam || Action == EAction::Swipe)
     {
         const bool bSlam = Action == EAction::Slam;
         const float Contact = bSlam ? (RemainingSlams == 1 ? FollowupWindup : FirstWindup) : 1.05f;
-        if (!bImpact && Elapsed >= Contact) Strike(*Player);
+        if (!bImpact && Elapsed >= Contact)
+        {
+            if (bPlayerAlive) Strike(*Player);
+            else
+            {
+                bImpact = true;
+                SetWarning(false);
+            }
+        }
         if (auto* Animation = GetMesh()->GetSingleNodeInstance())
         {
             const float SourceContact = bSlam ? SlamContact : 1.12f;
@@ -245,7 +257,7 @@ void ACaveTrollBossCharacter::Tick(float Delta)
         }
         if (Elapsed >= Contact + Recovery)
         {
-            if (bSlam && RemainingSlams > 1)
+            if (bSlam && RemainingSlams > 1 && bPlayerAlive)
             {
                 --RemainingSlams;
                 SetActorRotation((Player->GetActorLocation() - GetActorLocation()).GetSafeNormal2D().Rotation());
@@ -264,22 +276,46 @@ void ACaveTrollBossCharacter::Tick(float Delta)
         if (Elapsed >= Playing->GetPlayLength()) StartAction(EAction::Pursuit);
         return;
     }
-    const FVector Offset = Player->GetActorLocation() - GetActorLocation();
-    if (Offset.SizeSquared2D() > FMath::Square(1450.) || FMath::Abs(Offset.Z) > 190.
-        || FVector::DistSquared2D(GetActorLocation(), Anchor) > FMath::Square(2200.))
+    const FVector Position = GetActorLocation();
+    const FVector Offset = bPlayerAlive ? Player->GetActorLocation() - Position : FVector::ZeroVector;
+    const double RangeSquared = Offset.SizeSquared2D();
+    bool bCanSeePlayer = false;
+    if (bPlayerAlive && RangeSquared <= FMath::Square(1450.) && FMath::Abs(Offset.Z) <= 190.)
     {
-        Play(Idle, true);
-        return;
+        FCollisionQueryParams Vision(SCENE_QUERY_STAT(TrollVision), false, this);
+        Vision.AddIgnoredActor(Player);
+        bCanSeePlayer = !GetWorld()->LineTraceTestByChannel(Position, Player->GetActorLocation(), ECC_Visibility, Vision);
     }
-    FCollisionQueryParams Vision(SCENE_QUERY_STAT(TrollVision), false, this);
-    Vision.AddIgnoredActor(Player);
-    if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Player->GetActorLocation(), ECC_Visibility, Vision))
+
+    const FVector ToHome = Anchor - Position;
+    const double HomeDistanceSquared = ToHome.SizeSquared2D();
+    if (!bReturningHome && HomeDistanceSquared > FMath::Square(LeashRadius))
+    {
+        bReturningHome = true;
+        GetCharacterMovement()->StopMovementImmediately();
+    }
+    if (bReturningHome)
+    {
+        const double StopRadius = bCanSeePlayer ? ReengageRadius : HomeRadius;
+        if (HomeDistanceSquared > FMath::Square(StopRadius))
+        {
+            const FVector Direction = ToHome.GetSafeNormal2D();
+            SetActorRotation(FMath::RInterpTo(GetActorRotation(), Direction.Rotation(), Delta, 4.5f));
+            GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+            AddMovementInput(Direction, 1.f, true);
+            Play(WalkClip, true);
+            return;
+        }
+        bReturningHome = false;
+        GetCharacterMovement()->StopMovementImmediately();
+    }
+    if (!bCanSeePlayer)
     {
         Play(Idle, true);
         return;
     }
     SetActorRotation(FMath::RInterpTo(GetActorRotation(), Offset.GetSafeNormal2D().Rotation(), Delta, 4.5f));
-    if (Offset.SizeSquared2D() < FMath::Square(255.) && Elapsed > NextAttack && Combat->CanAct())
+    if (RangeSquared < FMath::Square(255.) && Elapsed > NextAttack && Combat->CanAct())
     {
         ++AttackIndex;
         const bool bSlam = AttackIndex % 3 != 0;
@@ -287,10 +323,10 @@ void ACaveTrollBossCharacter::Tick(float Delta)
         NextAttack = .45f;
         StartAction(bSlam ? EAction::Slam : EAction::Swipe);
     }
-    else if (Offset.SizeSquared2D() >= FMath::Square(220.))
+    else if (RangeSquared >= FMath::Square(220.))
     {
-        const bool bRun = bPhaseTwo && Offset.SizeSquared2D() > FMath::Square(700.);
-        GetCharacterMovement()->MaxWalkSpeed = bRun ? 190.f : 116.f;
+        const bool bRun = bPhaseTwo && RangeSquared > FMath::Square(700.);
+        GetCharacterMovement()->MaxWalkSpeed = bRun ? 190.f : WalkSpeed;
         AddMovementInput(Offset.GetSafeNormal2D(), 1.f, true);
         Play(bRun ? Run.Get() : WalkClip.Get(), true);
     }

@@ -56,6 +56,7 @@ private:
     int32 LandedSlams = 0;
     int32 RemainingSlams = 0;
     bool bPhaseTwo = false;
+    bool bReturningHome = false;
     bool bImpact = false;
     bool bReady = false;
     bool bRewardSaved = false;

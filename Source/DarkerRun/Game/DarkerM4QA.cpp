@@ -4,11 +4,13 @@
 #include "AssetCompilingManager.h"
 #include "Blueprint/UserWidget.h"
 #include "CombatAttributeComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/Button.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/DarkerSaveGame.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
 #include "Extraction/ExtractionZoneActor.h"
 #include "Extraction/LootContainerActor.h"
 #include "Framework/Application/SlateApplication.h"
@@ -22,10 +24,12 @@
 #include "UI/DarkerExpeditionBoardWidget.h"
 #include "UI/DarkerBattleHUDWidget.h"
 #include "UnrealClient.h"
+#include "WeaponTraceComponent.h"
 
 namespace
 {
 using K = EDarkerContainer;
+constexpr int32 PrisonAwaitingInitialCapture = 4;
 
 FGuid FindM4Item(const FDarkerInventoryState& Items, K Where, FName Id)
 {
@@ -49,6 +53,38 @@ bool ClickM4(APlayerController& PC, UUserWidget* Panel, const TCHAR* Name)
         FPointerEvent(0, Pos, Pos, {EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0.f, Modifiers));
     Slate.ProcessMouseButtonUpEvent(FPointerEvent(0, Pos, Pos, {}, EKeys::LeftMouseButton, 0.f, Modifiers));
     return true;
+}
+
+bool CheckPlankShieldGuard(ADarkSwordCharacter& Player)
+{
+    const auto* Shield = FindObjectFast<UStaticMeshComponent>(&Player, TEXT("OffhandShield"));
+    if (!Shield || !Shield->GetStaticMesh() || Shield->GetStaticMesh()->GetFName() != TEXT("SM_Giant_PlankShield"))
+        return false;
+    UBoxComponent* Guard = nullptr;
+    for (auto* Box : TInlineComponentArray<UBoxComponent*>(&Player))
+        if (Player.WeaponTrace->IsGuardComponent(Box)) { Guard = Box; break; }
+    if (!Guard || !Player.HasOffHand()) return false;
+
+    auto Measure = [&](bool bFirstPerson, TArray<FTransform>& Frames)
+    {
+        Player.SetView(!bFirstPerson);
+        Player.SetWeaponGuard(true);
+        Frames.Add(Guard->GetComponentTransform());
+        for (int32 Frame = 0; Frame < 2; ++Frame)
+        {
+            Player.UpdateGuardView(true, 0.f, .09f, bFirstPerson);
+            Frames.Add(Guard->GetComponentTransform());
+        }
+        const bool bActive = Guard->GetCollisionEnabled() == ECollisionEnabled::QueryOnly;
+        Player.SetWeaponGuard(false);
+        return bActive;
+    };
+    TArray<FTransform> FirstPerson, ThirdPerson;
+    const bool bFirstActive = Measure(true, FirstPerson);
+    const bool bThirdActive = Measure(false, ThirdPerson);
+    Player.SetView(false);
+    return bFirstActive && bThirdActive && FirstPerson[0].Equals(ThirdPerson[0], .01)
+        && FirstPerson[1].Equals(ThirdPerson[1], .01) && FirstPerson[2].Equals(ThirdPerson[2], .01);
 }
 }
 
@@ -212,6 +248,8 @@ void ADarkerPlayerController::TickM4QA(float Delta)
                 if (QAPawn->Combat->GetMaxHP() != 130.f || !FMath::IsNearlyEqual(QAPawn->Combat->ScaleAttackDamage(100.f), 115.f)
                     || QAPawn->Combat->ScaleGuardCost(60.f) != 45.f)
                 { Stop(false, TEXT("live equipment modifiers did not apply")); return; }
+                if (!CheckPlankShieldGuard(*QAPawn)) { Stop(false, TEXT("plank shield collision differs by camera view")); return; }
+                UE_LOG(LogTemp, Display, TEXT("M4 plank shield collision matches across views at start, middle and full guard"));
                 if (!Equip(TEXT("t3_runic_hammer")) || !Equip(TEXT("t1_cloth_tunic"))) { Stop(false, Error); return; }
                 Step(18);
             }
@@ -349,9 +387,19 @@ void ADarkerPlayerController::TickM4QA(float Delta)
     if (!Boss || !Heavy) return;
     if (QAStep == 0)
     {
+        if (QAElapsed < 2.8f) return;
+        Go(Heavy->GetActorLocation(), 150.f, -2.f);
         if (QAElapsed < 3.f) return;
-        Go(Heavy->GetActorLocation(), 350.f, -2.f);
+        if (IsThirdPersonView() || IsGuarding() || !Item(K::Equipment, TEXT("t3_plank_shield")).IsValid())
+        { Stop(false, TEXT("Prison capture requires the equipped plank shield at first-person rest")); return; }
+        UE_LOG(LogTemp, Display, TEXT("M4 plank shield first-person unraised capture speed=%.1f cm/s"), QAPawn->GetVelocity().Size2D());
         Capture(TEXT("04_prison_expedition.png"));
+        Step(PrisonAwaitingInitialCapture);
+        return;
+    }
+    if (QAStep == PrisonAwaitingInitialCapture)
+    {
+        if (!StepFile(TEXT("04_prison_expedition.png"))) return;
         Tap(EKeys::V);
         Step(1);
         return;
