@@ -217,11 +217,10 @@ void UDarkerStationPanelWidget::BuildRecipes(UVerticalBox& Rows)
 
             auto* HCard = WidgetTree->ConstructWidget<UHorizontalBox>();
             auto* Content = CastChecked<UButtonSlot>(Button->AddChild(HCard));
-            Content->SetPadding(FMargin(8.f, 7.f));
+            Content->SetPadding(FMargin(8.f, 4.f));
             Content->SetHorizontalAlignment(HAlign_Fill);
 
-            // Real 44x44 rarity-framed equipment icon on the left!
-            auto* IconWidget = DarkerUI::ItemIconTile(*WidgetTree, Recipe.Product, 44.f, true);
+            auto* IconWidget = DarkerUI::ItemIconTile(*WidgetTree, Recipe.Product, 36.f, true);
             auto* IconSlot = HCard->AddChildToHorizontalBox(IconWidget);
             IconSlot->SetVerticalAlignment(VAlign_Center);
             IconSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
@@ -257,7 +256,7 @@ void UDarkerStationPanelWidget::BuildRecipes(UVerticalBox& Rows)
                     ->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
             }
 
-            Column->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
+            Column->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
             RecipeButtons.Add(Button);
             RecipeAvailability.Add(Availability);
         }
@@ -305,8 +304,11 @@ void UDarkerStationPanelWidget::UpdateTier()
     {
         const FString Missing = DarkerCrafting::MissingMaterials(Catalog[Index], Save.Inventory, Save.HideoutTier);
         const bool bReady = Missing.IsEmpty();
-        RecipeAvailability[Index]->SetText(FText::FromString(bReady ? TEXT("锻造") : Missing));
+        const FString Label = bReady ? FString(TEXT("锻造")) : Catalog[Index].Tier > Save.HideoutTier
+            ? FString::Printf(TEXT("需 Lv%d"), Catalog[Index].Tier) : FString(TEXT("材料不足"));
+        RecipeAvailability[Index]->SetText(FText::FromString(Label));
         RecipeAvailability[Index]->SetColorAndOpacity(bReady ? DarkerUI::BrightGold : DarkerUI::Crimson);
+        RecipeButtons[Index]->SetToolTipText(FText::FromString(Missing));
         RecipeButtons[Index]->SetIsEnabled(bReady);
     }
 }

@@ -23,7 +23,8 @@ public:
         UCombatAttributeComponent* Attributes);
     void SetProfile(UWeaponAnimProfile* Value);
     void SetGuarding(bool bGuarding, bool bShield, const FTransform* ShieldMount = nullptr);
-    void BeginSwing(UAnimInstance* Animation, UAnimMontage* Montage, const FWeaponAttack& Attack, float DamageMultiplier = 1.f);
+    void BeginSwing(UAnimInstance* Animation, UAnimMontage* Montage, const FWeaponAttack& Attack,
+        float DamageMultiplier = 1.f, bool bFinisher = false);
     void CloseSwing();
     bool IsContactWindowOpen() const { return bWindowOpen; }
     bool IsSwinging() const { return Montage != nullptr; }
@@ -53,5 +54,6 @@ private:
     FTransform LastBlade = FTransform::Identity;
     uint32 SwingId = 0;
     float LastPosition = 0.f, DamageScale = 1.f;
+    bool bFinisherSwing = false;
     bool bWindowOpen = false, bSoundPlayed = false, bShield = false;
 };

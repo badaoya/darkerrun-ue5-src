@@ -35,7 +35,15 @@ void AMonsterCharacter::Initialize(UMonsterDefinition& InDefinition, FName InSpa
     Walk = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/Walk_F.Walk_F"));
     MountWeapon(Definition->Weapon, Definition->bShield);
     WeaponTrace->DeflectedSeconds = Definition->DeflectedSeconds;
-    Combat->Initialize(Definition->HP, Definition->Stamina, Definition->Poise);
+    Combat->Initialize(Definition->HP, Definition->Poise);
+    FCombatEquipment Stats;
+    Stats.MaxHealth = Definition->HP;
+    Stats.bCanBlock = Definition->bShield;
+    Stats.BlockMitigationPct = Definition->bShield ? 65.f : 0.f;
+    Stats.GuardPoise = Definition->bShield ? 65.f : 0.f;
+    Stats.WeaponStatus = Definition->InnateStatus;
+    Stats.WeaponStatusBuildup = Definition->StatusBuildup;
+    Combat->SetPlayerEquipment(Stats, false);
     Combat->MarkHostileNPC();
     Combat->OnCombatEvent.AddUObject(this, &AMonsterCharacter::OnMonsterCombatEvent);
     EnableCombatTarget();

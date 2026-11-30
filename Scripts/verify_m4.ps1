@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all','previews','forge','multistory','prison','resume','automation')] [string] $Phase = 'all',
+    [ValidateSet('all','previews','forge','multistory','prison','resume','automation','m6')] [string] $Phase = 'all',
     [string] $Profile
 )
 
@@ -8,7 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $editor = Join-Path (Split-Path -Parent $root) 'UE_5.5\Engine\Binaries\Win64\UnrealEditor.exe'
 $id = 'm4-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
 if ($Profile -and $Profile -notmatch '^m4-[a-zA-Z0-9-]+$') { throw 'Invalid M4 profile name.' }
-$saveProfile = if ($Profile) { $Profile } else { $id }
+$saveProfile = if ($Profile -and $Phase -ne 'm6') { $Profile } else { $id }
 $out = Join-Path $root 'QA\M4'
 $run = Join-Path $out $id
 $runtime = Join-Path $root "Saved\M4\QAUser\$id"
@@ -41,6 +41,17 @@ try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw 'Another M4 verification is already running.' }
     New-Item -ItemType Directory -Path $run,$runtime -Force | Out-Null
+    if ($Phase -eq 'm6') {
+        if (-not $Profile) { throw 'Supply the original M4 QA profile to copy with -Profile.' }
+        $profiles = Join-Path $root 'Saved\M4\Profiles'
+        $source = Join-Path $profiles $Profile
+        $isolatedProfile = Join-Path $profiles $saveProfile
+        New-Item -ItemType Directory -Path $isolatedProfile | Out-Null
+        $legacySlots = @(Get-ChildItem -LiteralPath $source -Filter 'DarkerRunSlot0_?.sav' -File)
+        if (-not $legacySlots.Count) { throw 'The source M4 profile has no A/B generations.' }
+        $legacySlots | Copy-Item -Destination $isolatedProfile
+        $report.sourceProfile = $Profile
+    }
     if (-not $desktop -or -not $env:DARKERRUN_QA_PYTHONW) {
         throw 'Run via python Scripts/run_qa_background.py Scripts/verify_m4.ps1.'
     }
@@ -110,6 +121,10 @@ try {
             $attempt.missingScreenshots = @('04_prison_expedition.png','06_cave_troll_loot_and_extract.png' |
                 Where-Object { -not (Test-Path -LiteralPath (Join-Path $capture $_) -PathType Leaf) })
         }
+        if ($name -eq 'm6') {
+            $attempt.missingScreenshots = @('m6_q_shield_hit.png' |
+                Where-Object { -not (Test-Path -LiteralPath (Join-Path $capture $_) -PathType Leaf) })
+        }
         $report.phases += $attempt
         if ($attempt.exitCode -or $attempt.residual -or -not $attempt.gpu5070 -or -not $attempt.passed -or
             $attempt.prohibited.Count -or $attempt.missingScreenshots.Count) {
@@ -129,6 +144,11 @@ try {
             & python $encode (Join-Path $capture 'frames') $out --prefix cave_troll_boss --frame-seconds 0.066666667
             if ($LASTEXITCODE) { throw 'Boss video encoding failed.' }
         }
+        if ($name -eq 'm6') {
+            $encode = Join-Path $PSScriptRoot 'encode_m3_combat_video.py'
+            & python $encode (Join-Path $capture 'frames') $capture --prefix m6_iron_skill --frame-seconds 0.033333333
+            if ($LASTEXITCODE) { throw 'M6 skill video encoding failed.' }
+        }
     }
     if ($Phase -in @('all','automation')) {
         $log = Join-Path $run 'automation.log'
@@ -141,8 +161,8 @@ try {
         $report.automation.prohibited = @([regex]::Matches((Get-Content -LiteralPath $log -Raw -Encoding UTF8), $prohibitedPattern) |
             ForEach-Object Value)
         $successes = @($report.tests -match 'LogAutomationController: Display: Test Completed.*Result=\{(?:Success|\u6210\u529F)\}')
-        if ($result.exitCode -or $result.residual -or $report.tests.Count -lt 9 -or $successes.Count -ne $report.tests.Count -or $result.prohibited.Count) {
-            $report.errors += "Expected at least nine passing automation tests and a clean log. See $log."
+        if ($result.exitCode -or $result.residual -or $report.tests.Count -lt 13 -or $successes.Count -ne $report.tests.Count -or $result.prohibited.Count) {
+            $report.errors += "Expected at least 13 passing automation tests and a clean log. See $log."
         }
     }
     if ($Phase -eq 'all') {

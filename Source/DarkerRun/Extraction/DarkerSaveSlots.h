@@ -8,7 +8,7 @@ class FDarkerSaveSlots
 {
 public:
     explicit FDarkerSaveSlots(FString InDirectory) : Directory(MoveTemp(InDirectory)) {}
-    UDarkerSaveGame* ReadLatest() const;
+    UDarkerSaveGame* ReadLatest(bool* bMigrated = nullptr) const;
     bool HasGenerationFiles() const;
     FString LegacyPath() const;
     UDarkerSaveGame* ReadLegacy() const;
@@ -16,6 +16,6 @@ public:
 
 private:
     FString PathFor(int64 Generation) const;
-    UDarkerSaveGame* Read(const FString& Path, int64 SlotParity) const;
+    UDarkerSaveGame* Read(const FString& Path, int64 SlotParity, bool& bMigrated) const;
     FString Directory;
 };

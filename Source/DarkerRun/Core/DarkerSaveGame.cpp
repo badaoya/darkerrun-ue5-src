@@ -23,9 +23,62 @@ bool UDarkerSaveGame::InitializeInventoryFromLegacy()
         || !Inventory.AddStarter(Error)
         || !Inventory.Equipment.Insert(DarkerItems::Create(TEXT("t1_cloth_tunic"))))
         return false;
+    // Populate the legacy inventory once, then use the same v2 conversion as a journaled save.
+    const FIntPoint Chest = FDarkerInventoryContainer::SlotToCell(EDarkerEquipSlot::Chest);
+    for (auto& Entry : Inventory.Equipment.Entries)
+        if (Entry.Cell == Chest)
+            Entry.Cell = FIntPoint(2, 0);
+    Inventory.Equipment.Dimensions = FIntPoint(3, 1);
     SaveVersion = 2;
     UpdateStatistics();
-    return true;
+    return MigrateToCurrent();
+}
+
+bool UDarkerSaveGame::MigrateToCurrent()
+{
+    if (SaveVersion == 1)
+        return InitializeInventoryFromLegacy();
+    if (SaveVersion == 3)
+        return Validate();
+    if (SaveVersion != 2)
+        return false;
+
+    auto TranslateAffixes = [](FDarkerItemInstance& Item)
+    {
+        for (auto& Affix : Item.Affixes)
+            if (Affix.Id == TEXT("block_stamina_cost"))
+                Affix.Id = TEXT("guard_poise_cost");
+    };
+    auto TranslateInventory = [&TranslateAffixes](FDarkerInventoryState& State)
+    {
+        auto& Equipment = State.Equipment;
+        // UE omits dimensions equal to the old default. Such fields inherit the current 8x1 default.
+        if (Equipment.Dimensions != FIntPoint(3, 1) && Equipment.Dimensions != FIntPoint(8, 1))
+            return false;
+        constexpr EDarkerEquipSlot LegacySlots[] = {
+            EDarkerEquipSlot::MainHand, EDarkerEquipSlot::OffHand, EDarkerEquipSlot::Chest};
+        for (auto& Entry : Equipment.Entries)
+        {
+            if (Entry.Cell.Y != 0 || Entry.Cell.X < 0 || Entry.Cell.X >= UE_ARRAY_COUNT(LegacySlots))
+                return false;
+            Entry.Cell = FDarkerInventoryContainer::SlotToCell(LegacySlots[Entry.Cell.X]);
+        }
+        Equipment.Dimensions = FIntPoint(8, 1);
+        for (auto* Container : {&State.Backpack, &State.Pouch, &State.Stash, &Equipment, &State.Loot})
+            for (auto& Entry : Container->Entries)
+                TranslateAffixes(Entry.Item);
+        for (auto& Corpse : State.Corpses)
+            for (auto& Entry : Corpse.Value.Contents.Entries)
+                TranslateAffixes(Entry.Item);
+        return true;
+    };
+    if (!TranslateInventory(Inventory) || !TranslateInventory(ActiveRun.Before))
+        return false;
+    for (auto* Items : {&LastReceipt.BroughtBack, &LastReceipt.Lost, &LastReceipt.Protected})
+        for (auto& Item : *Items)
+            TranslateAffixes(Item);
+    SaveVersion = 3;
+    return Validate();
 }
 
 void UDarkerSaveGame::UpdateStatistics()
@@ -36,8 +89,23 @@ void UDarkerSaveGame::UpdateStatistics()
 
 bool UDarkerSaveGame::Validate() const
 {
-    if (SaveVersion != 2 || HideoutTier < 1 || HideoutTier > 3 || !Inventory.IsValid(GetSafePouchDimensions()))
+    if (SaveVersion != 3 || HideoutTier < 1 || HideoutTier > 3 || !Inventory.IsValid(GetSafePouchDimensions()))
         return false;
+    TSet<FName> SeenUnlocks;
+    for (const FName Id : UnlockedWhetblades)
+    {
+        const auto* Definition = DarkerItems::Find(Id);
+        if (!Definition || Definition->Category != EDarkerItemCategory::Whetblade || SeenUnlocks.Contains(Id))
+            return false;
+        SeenUnlocks.Add(Id);
+    }
+    for (const FName Id : UnlockedBossBlueprints)
+    {
+        const auto* Definition = DarkerItems::Find(Id);
+        if (!Definition || !Definition->bBossWeapon || SeenUnlocks.Contains(Id))
+            return false;
+        SeenUnlocks.Add(Id);
+    }
     if (Gold != Inventory.CountOwned(TEXT("currency_gold"))
         || Sigils != Inventory.CountOwned(TEXT("sigil_hearth")) + Inventory.CountOwned(TEXT("sigil_ward")))
         return false;
@@ -54,7 +122,7 @@ bool UDarkerSaveGame::Validate() const
 
 int32 UDarkerSaveGame::PlayerMaxHealth() const
 {
-    return 100 + DarkerCrafting::EquipmentBonuses(Inventory).BonusHealth;
+    return FMath::RoundToInt(DarkerCrafting::EquipmentBonuses(Inventory).MaxHealth);
 }
 
 FIntPoint UDarkerSaveGame::UpgradeCost(int32 Tier)

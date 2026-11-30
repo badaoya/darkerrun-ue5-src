@@ -24,6 +24,12 @@
 namespace
 {
 using K = EDarkerContainer;
+constexpr int32 EquipmentColumns = 4;
+
+FIntPoint VisualCell(K Kind, FIntPoint Cell)
+{
+    return Kind == K::Equipment ? FIntPoint(Cell.X % EquipmentColumns, Cell.X / EquipmentColumns) : Cell;
+}
 
 FString YieldText(const TArray<FDarkerItemYield>& Yields)
 {
@@ -51,7 +57,7 @@ void UDarkerInventoryScreenWidget::Configure(bool bInExternal, EDarkerContainer 
     const float Scale = FMath::Max(.1f, UWidgetLayoutLibrary::GetViewportScale(this));
     CellSize = FMath::Min(48.f, FMath::Max(22.f, float(Viewport.Y) / 19.5f)) / Scale;
     const float ExternalWidth = bExternal ? CellSize * Inventory().Get(External).Dimensions.X + 44.f : 0.f;
-    constexpr float EquipmentWidth = 224.f;
+    const float EquipmentWidth = FMath::Max(224.f, EquipmentColumns * CellSize + 32.f);
     constexpr float BackpackWidth = 384.f;
     auto* Rows = MakePanel(ExternalWidth + EquipmentWidth + BackpackWidth + 72.f);
 
@@ -177,7 +183,7 @@ void UDarkerInventoryScreenWidget::Configure(bool bInExternal, EDarkerContainer 
     Message = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 14.f, DarkerUI::BrightGold);
     Rows->AddChildToVerticalBox(Message)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
     Rows->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree,
-        bExpedition ? TEXT("左键拖拽  ·  R 旋转  ·  右键快移 / 使用绷带  ·  Shift + 右键直入安全袋")
+        bExpedition ? TEXT("左键拖拽  ·  R 旋转  ·  右键快移 / 使用补给  ·  Shift + 右键直入安全袋")
                     : TEXT("左键拖拽  ·  R 旋转  ·  右键快移 / 换装  ·  Shift + 右键直入安全袋"), 12.f, DarkerUI::Muted))
         ->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
     Refresh();
@@ -187,7 +193,7 @@ UCanvasPanel* UDarkerInventoryScreenWidget::AddGrid(UVerticalBox& Column, K Kind
 {
     Column.AddChildToVerticalBox(DarkerUI::DisplayText(*WidgetTree, Title, 16.f, bGold ? DarkerUI::BrightGold : DarkerUI::Gold))
         ->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
-    const FIntPoint Size = Inventory().Get(Kind).Dimensions;
+    const FIntPoint Size = Kind == K::Equipment ? FIntPoint(EquipmentColumns, 2) : Inventory().Get(Kind).Dimensions;
     auto* Box = WidgetTree->ConstructWidget<USizeBox>();
     Box->SetWidthOverride(CellSize * Size.X);
     Box->SetHeightOverride(CellSize * Size.Y);
@@ -223,7 +229,15 @@ void UDarkerInventoryScreenWidget::RebuildGrid(K Kind, UCanvasPanel& Grid)
         {
             auto* Cell = WidgetTree->ConstructWidget<UBorder>();
             Cell->SetBrush(DarkerUI::BoxBrush(SlotTex, 0.16f));
-            Dock(Grid, *Cell, FVector2D(X, Y) * CellSize, FVector2D(CellSize, CellSize), 0);
+            Dock(Grid, *Cell, FVector2D(VisualCell(Kind, {X, Y})) * CellSize, FVector2D(CellSize, CellSize), 0);
+            if (Kind == K::Equipment)
+            {
+                const TCHAR* Labels[] = {TEXT("主手"), TEXT("副手"), TEXT("头盔"), TEXT("胸甲"),
+                    TEXT("护手"), TEXT("护腿"), TEXT("护符一"), TEXT("护符二")};
+                Cell->SetToolTipText(FText::FromString(Labels[X]));
+                if (!Container.At({X, Y}))
+                    Cell->AddChild(DarkerUI::Text(*WidgetTree, Labels[X], 10.f, DarkerUI::Muted));
+            }
         }
     }
 
@@ -288,7 +302,10 @@ void UDarkerInventoryScreenWidget::RebuildGrid(K Kind, UCanvasPanel& Grid)
             CountSlot->SetVerticalAlignment(VAlign_Bottom);
             CountSlot->SetPadding(FMargin(0.f, 0.f, 2.f, 2.f));
         }
-        Dock(Grid, *Tile, FVector2D(Entry.Cell) * CellSize + FVector2D(1.f, 1.f),
+        if (Kind == K::Equipment && Container.IsOffHandLocked()
+            && Entry.Cell == FDarkerInventoryContainer::SlotToCell(EDarkerEquipSlot::OffHand))
+            Tile->SetRenderOpacity(.40f);
+        Dock(Grid, *Tile, FVector2D(VisualCell(Kind, Entry.Cell)) * CellSize + FVector2D(1.f, 1.f),
             FVector2D(Size) * CellSize - FVector2D(2.f, 2.f), 1);
     }
 }
@@ -309,15 +326,12 @@ void UDarkerInventoryScreenWidget::Refresh()
         RebuildGrid(Grid.Key, *Grid.Value);
 
     const auto& Items = Inventory();
-    const auto* Main = Items.Equipment.At({0, 0});
-    const auto* MainDef = Main ? DarkerItems::Find(Main->Item.ItemId) : nullptr;
-    EquipmentLabels->SetText(FText::FromString(MainDef && MainDef->bTwoHanded
-        ? TEXT("主手     副手已收起     护甲") : TEXT("主手       副手       护甲")));
-
-    const float Slowdown = Items.SlowdownPercent();
-    Weight->SetText(FText::FromString(FString::Printf(TEXT("负重 %.1f / 12.0 kg · 移速 %s%.1f%%"),
-        Items.CarriedWeight(), Slowdown > 0.f ? TEXT("-") : TEXT(""), Slowdown)));
-    Weight->SetColorAndOpacity(Slowdown > 0.f ? DarkerUI::Crimson : DarkerUI::Gold);
+    EquipmentLabels->SetText(FText::FromString(Items.Equipment.IsOffHandLocked() ? TEXT("双手武器 · 副手已收起") : TEXT("")));
+    const float Kg = Items.CarriedWeight();
+    const float Move = Items.MovementMultiplier();
+    Weight->SetText(FText::FromString(FString::Printf(TEXT("%s %.1f kg · 移速 %.0f%% · 闪避 %.0f%%"),
+        Kg < 14.f ? TEXT("轻载") : Kg > 24.f ? TEXT("重载") : TEXT("中载"), Kg, Move * 100.f, Items.DodgeMultiplier() * 100.f)));
+    Weight->SetColorAndOpacity(Move < 1.f ? DarkerUI::Crimson : DarkerUI::Gold);
 
     if (GoldText)
         GoldText->SetText(FText::AsNumber(Items.CountOwned(TEXT("currency_gold"))));
@@ -349,12 +363,27 @@ void UDarkerInventoryScreenWidget::UpdateSelection()
         SelectedIconHost->SetVisibility(ESlateVisibility::Collapsed);
     }
 
-    SelectedName->SetText(FText::FromString(Definition ? Definition->DisplayName : TEXT("点击物品查看详情")));
+    FString Name = Definition ? Definition->DisplayName : TEXT("点击物品查看详情");
+    if (Entry && Entry->Item.UpgradeLevel > 0)
+        Name += FString::Printf(TEXT(" +%d"), Entry->Item.UpgradeLevel);
+    SelectedName->SetText(FText::FromString(Name));
     SelectedName->SetColorAndOpacity(Definition ? DarkerItems::RarityColor(Definition->Rarity) : DarkerUI::Muted);
     FString Info = Definition
         ? FString::Printf(TEXT("%s\n%d×%d 格 · %.1f kg · 估值 %d 金"), *Definition->Description,
             Definition->GridSize.X, Definition->GridSize.Y, Definition->WeightKg, Definition->Value)
         : FString();
+    if (Definition && Definition->Category == EDarkerItemCategory::Weapon)
+    {
+        FDarkerInventoryState SelectedEquipment;
+        SelectedEquipment.Equipment.Insert(Entry->Item);
+        const auto Stats = DarkerCrafting::EquipmentBonuses(SelectedEquipment);
+        Info += FString::Printf(TEXT("\n伤害 %.1f · 削韧 %.1f · Q %s %.1f 秒"), Stats.Damage,
+            Stats.PoiseDamage, *Definition->SkillName, Stats.SkillCooldown);
+    }
+    else if (Definition && Definition->bCanBlock)
+        Info += FString::Printf(TEXT("\n格挡减伤 %.0f%% · 盾架 %.0f"), Definition->BlockMitigationPct, Definition->GuardPoise);
+    else if (Definition && Definition->ArmorDefense > 0.f)
+        Info += FString::Printf(TEXT("\n物理减伤 %.0f%% · 强韧 %.0f"), Definition->ArmorDefense, Definition->ArmorPoise);
     if (Entry)
         for (const auto& Affix : Entry->Item.Affixes)
             if (const FString Label = DarkerCrafting::AffixText(Affix); !Label.IsEmpty())
@@ -376,6 +405,11 @@ bool UDarkerInventoryScreenWidget::Hit(FVector2D Absolute, K& Kind, FIntPoint& C
             continue;
         Kind = Pair.Key;
         Cell = FIntPoint(FMath::FloorToInt(Local.X), FMath::FloorToInt(Local.Y));
+        if (Kind == K::Equipment)
+        {
+            if (Cell.X >= EquipmentColumns || Cell.Y >= 2) return false;
+            Cell = FIntPoint(Cell.X + EquipmentColumns * Cell.Y, 0);
+        }
         const auto Size = Inventory().Get(Kind).Dimensions;
         return Cell.X < Size.X && Cell.Y < Size.Y;
     }
@@ -517,7 +551,7 @@ int32 UDarkerInventoryScreenWidget::NativePaint(const FPaintArgs& Args, const FG
         bValid = Preview.Move(SelectedContainer, Target, SelectedId, Cell, bRotated, Error);
         Size = Proposed.Size(Target == K::Equipment);
         const auto& GridGeo = Grids.FindChecked(Target)->GetCachedGeometry();
-        Start = Geometry.AbsoluteToLocal(GridGeo.LocalToAbsolute(FVector2D(Cell) * CellSize));
+        Start = Geometry.AbsoluteToLocal(GridGeo.LocalToAbsolute(FVector2D(VisualCell(Target, Cell)) * CellSize));
     }
     const FLinearColor Color = bValid ? FLinearColor(0.32f, 0.72f, 0.36f, 0.55f) : FLinearColor(0.82f, 0.24f, 0.18f, 0.55f);
     FSlateDrawElement::MakeBox(DrawList, Top + 1,
@@ -533,19 +567,20 @@ void UDarkerInventoryScreenWidget::QuickAction(K From, const FDarkerGridEntry& E
     FString Error;
     const auto* Definition = DarkerItems::Find(Entry.Item.ItemId);
     if (!bPreferPouch && (From == K::Backpack || From == K::Stash)
-        && Definition && Definition->EquipSlot == EDarkerEquipSlot::MainHand)
+        && Definition && Definition->EquipSlot != EDarkerEquipSlot::None)
     {
         const bool bEquipped = Instance->QuickMove(From, K::Equipment, Id, Error);
         if (bEquipped) SelectedContainer = K::Equipment;
-        ShowMessage(bEquipped ? TEXT("◆ 主手武器已切换。") : Error, !bEquipped);
+        ShowMessage(bEquipped ? TEXT("◆ 已装备。") : Error, !bEquipped);
         Refresh();
         return;
     }
     if (Instance->IsExpedition() && (From == K::Backpack || From == K::Pouch)
-        && Entry.Item.ItemId == FName(TEXT("cons_bandage")) && !bPreferPouch)
+        && Definition && Definition->Category == EDarkerItemCategory::Consumable
+        && Entry.Item.ItemId != TEXT("cons_throwing_knife") && Entry.Item.ItemId != TEXT("cons_lockpick") && !bPreferPouch)
     {
-        const bool bUsed = Controller()->UseBandage(From, Id, Error);
-        ShowMessage(bUsed ? TEXT("◆ 绷带已使用。") : Error, !bUsed);
+        const bool bUsed = Controller()->UseConsumable(From, Id, Error);
+        ShowMessage(bUsed ? TEXT("◆ 已使用补给。") : Error, !bUsed);
         Refresh();
         return;
     }
@@ -595,7 +630,7 @@ void UDarkerInventoryScreenWidget::ConfirmReliquary()
     const bool bField = Controller()->GetGameInstance<UDarkerGameInstance>()->IsExpedition();
     ConfirmText->SetText(FText::FromString(FString::Printf(TEXT("%s  %s%s"),
         bField ? TEXT("战地强拆获得：") : TEXT("营地开启存入仓库："),
-        *YieldText(bField ? Definition->FieldBreakOutputs : Definition->HideoutOpenOutputs),
+        *YieldText(bField ? Definition->FieldBreakOutputs : DarkerItems::HideoutOpenOutputs(*Definition, Entry->Item.TableVersion)),
         bField ? TEXT("   ·   警告：铭纹将当场损毁！") : TEXT(""))));
     Confirmation->SetVisibility(ESlateVisibility::Visible);
 }

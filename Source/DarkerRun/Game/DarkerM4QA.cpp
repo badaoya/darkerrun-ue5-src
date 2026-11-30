@@ -1,6 +1,7 @@
 #include "Game/DarkerPlayerController.h"
 
 #if !UE_BUILD_SHIPPING
+#include "Algo/AllOf.h"
 #include "AssetCompilingManager.h"
 #include "Blueprint/UserWidget.h"
 #include "CombatAttributeComponent.h"
@@ -11,6 +12,7 @@
 #include "Core/DarkerSaveGame.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
+#include "Extraction/DarkerSaveSlots.h"
 #include "Extraction/ExtractionZoneActor.h"
 #include "Extraction/LootContainerActor.h"
 #include "Framework/Application/SlateApplication.h"
@@ -20,7 +22,10 @@
 #include "HAL/FileManager.h"
 #include "Hideout/HideoutManagerActor.h"
 #include "Items/DarkerCraftingCatalog.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
 #include "Monsters/CaveTrollBossCharacter.h"
+#include "Monsters/MonsterCharacter.h"
 #include "UI/DarkerExpeditionBoardWidget.h"
 #include "UI/DarkerBattleHUDWidget.h"
 #include "UnrealClient.h"
@@ -30,6 +35,8 @@ namespace
 {
 using K = EDarkerContainer;
 constexpr int32 PrisonAwaitingInitialCapture = 4;
+const FName TrollLoot[] = {TEXT("reliquary_silver"), TEXT("treasure_troll_trophy"),
+    TEXT("rem_cave_troll"), TEXT("whetblade_somber")};
 
 FGuid FindM4Item(const FDarkerInventoryState& Items, K Where, FName Id)
 {
@@ -171,6 +178,100 @@ void ADarkerPlayerController::TickM4QA(float Delta)
             QAStep, GetPlayerHealth(), QAPawn->GetCharacterMovement()->IsMovingOnGround(), *QAPawn->GetActorLocation().ToString()));
         return;
     }
+    if (M4Phase == TEXT("m6"))
+    {
+        if (QAElapsed < .65f || bChangingMap) return;
+        const FString IdentityPath = M4Output / TEXT("m6_sword_instance.txt");
+        const auto* Sword = Save.Inventory.Equipment.AtSlot(EDarkerEquipSlot::MainHand);
+        if (!Sword || Sword->Item.ItemId != TEXT("t1_iron_sword"))
+        { Stop(false, TEXT("migrated QA profile must have its original iron sword equipped")); return; }
+        if (Game->IsExpedition())
+        {
+            if (!M6GuardSample.IsValid())
+            {
+                if (!QAPawn->GetCharacterMovement()->IsMovingOnGround()) return;
+                const FVector Origin = QAPawn->GetActorLocation();
+                const FVector Forward = QAPawn->GetActorForwardVector();
+                auto* Guard = GetWorld()->SpawnActor<AMonsterCharacter>(Origin + Forward * 175.,
+                    (-Forward).Rotation());
+                if (!Guard) { Stop(false, TEXT("could not spawn stationary M6 shield sample")); return; }
+                Guard->Initialize(*UMonsterDefinition::CreateNative(Guard, TEXT("guard_shield")), TEXT("qa_m6_shield"));
+                Guard->GetCharacterMovement()->DisableMovement();
+                if (auto* AI = Guard->GetController()) AI->SetActorTickEnabled(false);
+                Guard->SetWeaponGuard(true);
+                Guard->UpdateLocomotion(true);
+                M6GuardSample = Guard;
+                SetControlRotation(Forward.Rotation());
+                if (!IsThirdPersonView()) Tap(EKeys::V);
+                Step(1);
+            }
+            if (M4Frame % 2 == 0)
+                FScreenshotRequest::RequestScreenshot(M4Output / FString::Printf(TEXT("frames/frame_%05d.png"), M4VideoFrame++), true, false);
+            if (QAStep == 1 && M4StepSeconds > .4f)
+            {
+                Tap(EKeys::Q);
+                Step(2);
+            }
+            if (QAStep == 2)
+            {
+                const auto* Guard = CastChecked<AMonsterCharacter>(M6GuardSample.Get());
+                if (Guard->Combat->GetEvent() != EWeaponCombatEvent::Block) return;
+                if (Guard->Combat->GetHP() >= Guard->Combat->GetMaxHP() || Guard->Combat->GetGuardPoise() >= Guard->Combat->GetMaxGuardPoise())
+                { Stop(false, TEXT("Q did not apply both shield chip and guard loss")); return; }
+                UE_LOG(LogTemp, Display, TEXT("M6 real Q blocked: HP %.2f -> %.2f, guard %.2f -> %.2f"),
+                    Guard->Combat->GetMaxHP(), Guard->Combat->GetHP(), Guard->Combat->GetMaxGuardPoise(), Guard->Combat->GetGuardPoise());
+                Capture(TEXT("m6_q_shield_hit.png"));
+                Step(3);
+            }
+            if (QAStep == 3 && M4StepSeconds > .48f && StepFile(TEXT("m6_q_shield_hit.png")))
+            {
+                const FName Skill = QAPawn->Combat->GetEquipment().SkillId;
+                const double Cooldown = GetSkillCooldownRemaining(Skill);
+                OpenInventory(false, K::Backpack);
+                const bool bOpened = Panel != nullptr;
+                ClosePanel();
+                if (!bOpened || Cooldown <= 0. || GetSkillCooldownRemaining(Skill) != Cooldown)
+                { Stop(false, TEXT("opening the inventory changed the cooldown")); return; }
+
+                FDarkerCorpseLoot TestLoot;
+                TestLoot.Contents.Insert(DarkerItems::Create(TEXT("stone_1")));
+                const FName LootId(TEXT("qa_m6_forge_supply"));
+                if (!FFileHelper::SaveStringToFile(Sword->Item.InstanceId.ToString(), *IdentityPath)
+                    || !Game->RecordCorpse(LootId, TestLoot, Error))
+                { Stop(false, Error); return; }
+                Game->SelectCorpse(LootId);
+                if (!Move(K::Loot, K::Backpack, TEXT("stone_1"))
+                    || !Game->SettleRun(Game->GetProgress().ActiveRun.RunId, EDarkerReturn::Victory, Error))
+                { Stop(false, Error); return; }
+                Travel(EDarkerMap::Hideout);
+            }
+            return;
+        }
+        if (Map != EDarkerMap::Hideout || Save.ActiveRun.IsActive()) return;
+        FString Expected;
+        if (!FFileHelper::LoadFileToString(Expected, *IdentityPath) || Expected != Sword->Item.InstanceId.ToString())
+        { Stop(false, TEXT("original sword GUID did not survive the return")); return; }
+        if (Save.LastReceipt.bPending && !AcknowledgeSummary(Error)) { Stop(false, Error); return; }
+        if (QAStep == 0)
+        {
+            if (!Game->UpgradeItem(Sword->Item.InstanceId, Error)) { Stop(false, Error); return; }
+            FString Profile;
+            FParse::Value(FCommandLine::Get(), TEXT("M4Profile="), Profile);
+            const FDarkerSaveSlots Slots(FPaths::ProjectDir() / TEXT("Saved/M4/Profiles") / Profile);
+            const auto* Reloaded = Slots.ReadLatest();
+            const auto* Upgraded = Reloaded ? Reloaded->Inventory.Equipment.AtSlot(EDarkerEquipSlot::MainHand) : nullptr;
+            if (!Upgraded || Upgraded->Item.InstanceId.ToString() != Expected || Upgraded->Item.UpgradeLevel != 1)
+            { Stop(false, TEXT("latest generation failed upgraded sword reload")); return; }
+            Step(4);
+        }
+        if (QAStep == 4 && M4StepSeconds > .2f)
+        {
+            if (!FMath::IsNearlyEqual(QAPawn->Combat->GetEquipment().Damage, 26.f * 1.12f, KINDA_SMALL_NUMBER))
+            { Stop(false, TEXT("same weapon instance stats did not refresh after forging")); return; }
+            Stop(true, TEXT("M4 A/B save, live iron sword Q shield chip, return, same-GUID upgrade and disk reload"));
+        }
+        return;
+    }
     if (Map == EDarkerMap::Hideout)
     {
         if (Save.ActiveRun.IsActive() || QAElapsed < .65f) return;
@@ -189,7 +290,8 @@ void ADarkerPlayerController::TickM4QA(float Delta)
                 const FGuid Silver = BossSilver ? BossSilver->InstanceId : FGuid();
                 const bool bSettledOnce = Save.SettledRunIds.Contains(Save.LastReceipt.RunId.ToString())
                     && !Game->SettleRun(Save.LastReceipt.RunId, EDarkerReturn::Victory, Error);
-                const K Container = Save.Inventory.Stash.Find(Silver) ? K::Stash : K::Backpack;
+                const K Container = Save.Inventory.Stash.Find(Silver) ? K::Stash
+                    : Save.Inventory.Pouch.Find(Silver) ? K::Pouch : K::Backpack;
                 const bool bOpened = Trophies == 1 && Silver.IsValid() && Game->OpenReliquary(Container, Silver, Error);
                 Stop(bSettledOnce && bOpened && Game->GetInventory().CountOwned(TEXT("treasure_troll_trophy")) == 1,
                     FString::Printf(TEXT("Boss reward after restart: settled once=%d trophies=%d exact silver=%s opened=%d %s"),
@@ -222,10 +324,20 @@ void ADarkerPlayerController::TickM4QA(float Delta)
                 return;
             }
             if (QAStep == 1 && ClickM4(*this, Panel, TEXT("M4ForgeTab"))) { Step(2); return; }
-            if (QAStep >= 2 && QAStep <= 14)
+            const int32 RecipesDone = 2 + DarkerCrafting::Recipes().Num();
+            if (QAStep >= 2 && QAStep < RecipesDone)
             {
-                const auto& Recipe = DarkerCrafting::Recipes()[QAStep - 2];
+                TArray<FDarkerRecipe> ForgeOrder(DarkerCrafting::Recipes().GetData(), DarkerCrafting::Recipes().Num());
+                ForgeOrder.StableSort([](const FDarkerRecipe& A, const FDarkerRecipe& B)
+                {
+                    const auto SizeA = DarkerItems::Find(A.Product)->GridSize;
+                    const auto SizeB = DarkerItems::Find(B.Product)->GridSize;
+                    return SizeA.X * SizeA.Y > SizeB.X * SizeB.Y;
+                });
+                const auto& Recipe = ForgeOrder[QAStep - 2];
                 if (M4StepSeconds < .16f) return;
+                Error = DarkerCrafting::MissingMaterials(Recipe, Game->GetInventory(), Save.HideoutTier);
+                if (!Error.IsEmpty()) { Stop(false, Recipe.Product.ToString() + TEXT(": ") + Error); return; }
                 const int32 Before = Game->GetInventory().CountOwned(Recipe.Product);
                 const auto Name = FString::Printf(TEXT("Forge_%s"), *Recipe.Product.ToString());
                 if (!ClickM4(*this, Panel, *Name)) return;
@@ -234,70 +346,85 @@ void ADarkerPlayerController::TickM4QA(float Delta)
                 Step(QAStep + 1);
                 return;
             }
-            if (QAStep == 15 && M4StepSeconds > .22f) { Capture(TEXT("01_forge_ui_lv3_and_affix.png")); Step(16); return; }
-            if (QAStep == 16 && StepFile(TEXT("01_forge_ui_lv3_and_affix.png")))
+            if (QAStep == RecipesDone && M4StepSeconds > .22f) { Capture(TEXT("01_forge_ui_lv3_and_affix.png")); Step(RecipesDone + 1); return; }
+            if (QAStep == RecipesDone + 1 && StepFile(TEXT("01_forge_ui_lv3_and_affix.png")))
             {
                 ClosePanel();
                 const bool bEquipped = Equip(TEXT("t3_plank_shield")) && Equip(TEXT("t3_lord_plate"))
                     && Equip(TEXT("t3_dwarf_sword"));
                 if (!bEquipped) { Stop(false, Error); return; }
-                Step(17);
+                Step(RecipesDone + 2);
             }
-            if (QAStep == 17 && M4StepSeconds > .25f)
+            if (QAStep == RecipesDone + 2 && M4StepSeconds > .25f)
             {
-                if (QAPawn->Combat->GetMaxHP() != 130.f || !FMath::IsNearlyEqual(QAPawn->Combat->ScaleAttackDamage(100.f), 115.f)
-                    || QAPawn->Combat->ScaleGuardCost(60.f) != 45.f)
+                auto* Combat = QAPawn->Combat.Get();
+                if (Combat->GetMaxHP() != 130.f || !FMath::IsNearlyEqual(Combat->GetEquipment().Damage, 51.75f))
                 { Stop(false, TEXT("live equipment modifiers did not apply")); return; }
                 if (!CheckPlankShieldGuard(*QAPawn)) { Stop(false, TEXT("plank shield collision differs by camera view")); return; }
+                FCombatHitSpec Hit;
+                Hit.RawDamage = 50.f;
+                Hit.GuardDamage = 60.f;
+                Hit.SourceLocation = QAPawn->GetActorLocation() + QAPawn->GetActorForwardVector() * 100.f;
+                Hit.bShieldContact = true;
+                QAPawn->SetWeaponGuard(true);
+                const auto Result = Combat->ApplyCombatHit(Hit);
+                QAPawn->SetWeaponGuard(false);
+                if (!Result.bBlocked || !FMath::IsNearlyEqual(Result.Damage, 2.f, KINDA_SMALL_NUMBER) || Result.GuardDamage != 45.f)
+                {
+                    Stop(false, FString::Printf(TEXT("plank shield mismatch: blocked=%d chip=%.6f guard loss=%.6f"),
+                        Result.bBlocked, Result.Damage, Result.GuardDamage));
+                    return;
+                }
                 UE_LOG(LogTemp, Display, TEXT("M4 plank shield collision matches across views at start, middle and full guard"));
                 if (!Equip(TEXT("t3_runic_hammer")) || !Equip(TEXT("t1_cloth_tunic"))) { Stop(false, Error); return; }
-                Step(18);
+                Step(RecipesDone + 3);
             }
-            if (QAStep == 18 && M4StepSeconds > .3f)
+            if (QAStep == RecipesDone + 3 && M4StepSeconds > .3f)
             {
-                if (QAPawn->Combat->GetMaxHP() != 100.f || QAPawn->Combat->ScaleAttackDamage(100.f) != 100.f
-                    || QAPawn->Combat->ScaleGuardCost(60.f) != 60.f
-                    || !FMath::IsNearlyEqual(QAPawn->Combat->ScalePoiseDamage(50.f), 60.f, KINDA_SMALL_NUMBER))
+                const auto& Stats = QAPawn->Combat->GetEquipment();
+                if (QAPawn->Combat->GetMaxHP() != 100.f || Stats.Damage != 56.f || Stats.bCanBlock
+                    || QAPawn->HasOffHand() || QAPawn->Combat->GetMaxGuardPoise() != 0.f
+                    || !FMath::IsNearlyEqual(Stats.PoiseDamage, 57.6f, KINDA_SMALL_NUMBER))
                 { Stop(false, TEXT("live unequip or Runic Hammer poise modifier did not apply")); return; }
-                UE_LOG(LogTemp, Display, TEXT("M4 live affix values HP=130->100 Damage=115->100 Guard=45->60 Poise=50->60"));
+                UE_LOG(LogTemp, Display, TEXT("M4 live affix values HP=130->100 Damage=51.75->56 GuardLoss=45 OffHandLocked=1 HammerPoise=57.6"));
                 const double HammerGrip = GripError();
                 UE_LOG(LogTemp, Display, TEXT("M4 native Hammer fitted palm error %.3f cm"), HammerGrip);
                 if (HammerGrip > 8. || !Equip(TEXT("t2_steel_spear"))) { Stop(false, TEXT("Hammer grip or Spear equip failed")); return; }
-                Step(19);
+                Step(RecipesDone + 4);
             }
-            if (QAStep == 19 && M4StepSeconds > 1.2f)
+            if (QAStep == RecipesDone + 4 && M4StepSeconds > 1.2f)
             {
                 if (GripError() > 8.) { Stop(false, TEXT("Spear idle grip missed its shaft")); return; }
                 Tap(EKeys::V);
                 Tap(EKeys::LeftMouseButton);
-                Step(20);
+                Step(RecipesDone + 5);
             }
-            if (QAStep == 20 && M4StepSeconds > .63f)
+            if (QAStep == RecipesDone + 5 && M4StepSeconds > .63f)
             {
                 const double SpearGrip = GripError();
                 UE_LOG(LogTemp, Display, TEXT("M4 native active Spear swing=%d palm error %.3f cm"), IsSwinging(), SpearGrip);
                 if (!IsSwinging() || SpearGrip > 8.) { Stop(false, TEXT("Spear swing or double grip failed")); return; }
                 Capture(TEXT("07_steel_spear_grip.png"));
-                Step(21);
+                Step(RecipesDone + 6);
             }
-            if (QAStep == 21 && StepFile(TEXT("07_steel_spear_grip.png")))
+            if (QAStep == RecipesDone + 6 && StepFile(TEXT("07_steel_spear_grip.png")))
             {
                 Tap(EKeys::V);
                 if (!Equip(TEXT("t3_dwarf_sword")) || !Equip(TEXT("t3_lord_plate"))) { Stop(false, Error); return; }
-                Step(22);
+                Step(RecipesDone + 7);
             }
-            if (QAStep == 22 && M4StepSeconds > .25f)
+            if (QAStep == RecipesDone + 7 && M4StepSeconds > .25f)
             {
                 if (!Panel) { AtStation(EHideoutStation::ExpeditionBoard); return; }
-                if (Panel->IsA<UDarkerExpeditionBoardWidget>()) Step(23);
+                if (Panel->IsA<UDarkerExpeditionBoardWidget>()) Step(RecipesDone + 8);
             }
-            if (QAStep == 23 && M4StepSeconds > .75f)
+            if (QAStep == RecipesDone + 8 && M4StepSeconds > .75f)
             {
                 Capture(TEXT("02_expedition_board_all4_unlocked.png"));
-                Step(24);
+                Step(RecipesDone + 9);
             }
-            if (QAStep == 24 && StepFile(TEXT("02_expedition_board_all4_unlocked.png")))
-                Stop(true, TEXT("13 recipes forged by Slate clicks, two real upgrades and all four equipped T3 modifiers"));
+            if (QAStep == RecipesDone + 9 && StepFile(TEXT("02_expedition_board_all4_unlocked.png")))
+                Stop(true, TEXT("22 recipes forged by Slate clicks, two real upgrades and all four equipped T3 modifiers"));
             return;
         }
         if (M4Phase == TEXT("resume")) { Stop(false, TEXT("expected an active Prison RunID")); return; }
@@ -308,6 +435,10 @@ void ADarkerPlayerController::TickM4QA(float Delta)
         { Stop(true, TEXT("Multistory extraction persisted")); return; }
         if (M4Phase == TEXT("prison") && QAStep == 0)
         {
+            // The expanded forge run leaves spare armor in the pack. Equip it before reserving loot space.
+            for (const FName Gear : {FName(TEXT("t3_helm")), FName(TEXT("t2_greaves"))})
+                if (Item(K::Backpack, Gear).IsValid() && !Move(K::Backpack, K::Equipment, Gear))
+                { Stop(false, Error); return; }
             const FName Bandage(TEXT("cons_bandage"));
             while (Item(K::Stash, Bandage).IsValid() && Game->GetInventory().Backpack.Count(Bandage) < 10)
                 if (!Move(K::Stash, K::Backpack, Bandage)) { Stop(false, Error); return; }
@@ -357,8 +488,9 @@ void ADarkerPlayerController::TickM4QA(float Delta)
     if (M4Phase == TEXT("resume"))
     {
         const auto* Corpse = Save.Inventory.Corpses.Find(ACaveTrollBossCharacter::SpawnId);
-        if (!Corpse || Boss || !Corpse->Contents.Entries.IsEmpty() || !Item(K::Backpack, TEXT("treasure_troll_trophy")).IsValid()
-            || !Item(K::Backpack, TEXT("reliquary_silver")).IsValid())
+        const bool bLootRetained = Algo::AllOf(TrollLoot, [&](FName Id)
+            { return Item(K::Backpack, Id).IsValid() || Item(K::Pouch, Id).IsValid(); });
+        if (!Corpse || Boss || !Corpse->Contents.Entries.IsEmpty() || !bLootRetained)
         { Stop(false, TEXT("restarted active RunID did not preserve consumed boss chest")); return; }
         Go(Mode->GetExit()->GetActorLocation(), 65.f);
         return;
@@ -436,7 +568,7 @@ void ADarkerPlayerController::TickM4QA(float Delta)
             return;
         }
         const bool bInRange = Go(Boss->GetActorLocation(), 135.f, -4.f);
-        const bool bGuard = bWindup && (!bBlocked || bHit) && QAPawn->Combat->GetStamina() > 46.f;
+        const bool bGuard = bWindup && (!bBlocked || bHit) && QAPawn->Combat->CanBlock() && QAPawn->Combat->GetGuardPoise() > 0.f;
         Key(EKeys::RightMouseButton, bGuard);
         if (bInRange && !bGuard && !IsSwinging() && M4Frame % 9 == 0)
             Tap(EKeys::LeftMouseButton);
@@ -458,11 +590,13 @@ void ADarkerPlayerController::TickM4QA(float Delta)
     }
     if (QAStep == 3 && StepFile(TEXT("06_cave_troll_loot_and_extract.png")))
     {
-        const bool bLoot = Move(K::Loot, K::Backpack, TEXT("reliquary_silver"))
-            && Move(K::Loot, K::Backpack, TEXT("treasure_troll_trophy"));
+        const bool bLoot = Move(K::Loot, K::Pouch, TrollLoot[0])
+            && Move(K::Loot, K::Backpack, TrollLoot[1])
+            && Move(K::Loot, K::Backpack, TrollLoot[2])
+            && Move(K::Loot, K::Pouch, TrollLoot[3]);
         Stop(bLoot && bM4BossCapture && Boss->GetBlockedSlams() > 0 && Boss->GetLandedSlams() > 0 && Boss->GetEvadedSlams() > 0,
-            FString::Printf(TEXT("real Boss combat phase2=%d block=%d hit=%d evade=%d loot=%d; checkpoint before process restart"),
-                bM4BossCapture, Boss->GetBlockedSlams(), Boss->GetLandedSlams(), Boss->GetEvadedSlams(), bLoot));
+            FString::Printf(TEXT("real Boss combat phase2=%d block=%d hit=%d evade=%d loot=%d; checkpoint before process restart %s"),
+                bM4BossCapture, Boss->GetBlockedSlams(), Boss->GetLandedSlams(), Boss->GetEvadedSlams(), bLoot, *Error));
     }
 }
 #endif

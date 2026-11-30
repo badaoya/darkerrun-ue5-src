@@ -156,6 +156,13 @@ void ADarkSwordCharacter::MountShield(FName ItemId)
         }
     }
     const auto* Defaults = GetDefault<ADarkSwordCharacter>();
+    if (ItemId == TEXT("t1_iron_torch"))
+    {
+        Shield->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,
+            TEXT("/Game/DepthsBelow/Geometry/Props/CandleHolders/SM_Torch01.SM_Torch01")));
+        Shield->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector(.65f)));
+        return;
+    }
     Shield->SetStaticMesh(Defaults->Shield->GetStaticMesh());
     Shield->SetRelativeTransform(Defaults->Shield->GetRelativeTransform());
 }
@@ -174,20 +181,15 @@ UAnimMontage* ADarkSwordCharacter::PlayWeaponAction(UAnimSequence* Clip, float R
     return Montage;
 }
 
-UAnimMontage* ADarkSwordCharacter::StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale, float DamageScale)
+UAnimMontage* ADarkSwordCharacter::StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale,
+    float DamageScale, bool bFinisher)
 {
-    if (!WeaponProfile || !Attack.Clip || !Combat->CanAct() || Combat->GetStamina() < WeaponProfile->StaminaCost) return nullptr;
+    if (!WeaponProfile || !Attack.Clip || !Combat->CanAct()) return nullptr;
     auto* Montage = PlayWeaponAction(Attack.Clip, WeaponProfile->AttackSpeed * SpeedScale, .2f, .3f);
     if (!Montage) return nullptr;
-    if (!Combat->Spend(WeaponProfile->StaminaCost))
-    {
-        if (auto* Anim = GetMesh()->GetAnimInstance())
-            Anim->Montage_Stop(0.f, Montage);
-        return nullptr;
-    }
     SetWeaponGuard(false);
     Combat->SetBusy(true);
-    WeaponTrace->BeginSwing(GetMesh()->GetAnimInstance(), Montage, Attack, DamageScale);
+    WeaponTrace->BeginSwing(GetMesh()->GetAnimInstance(), Montage, Attack, DamageScale, bFinisher);
     return Montage;
 }
 
@@ -203,7 +205,7 @@ void ADarkSwordCharacter::ReactToCombat(EWeaponCombatEvent Event)
         PlayWeaponAction(WeaponProfile->GuardBlock, 1.f, .04f, .13f);
         return;
     }
-    if (Event == EWeaponCombatEvent::ReceivedHit || Event == EWeaponCombatEvent::GuardBroken)
+    if (Event == EWeaponCombatEvent::ReceivedHit || Event == EWeaponCombatEvent::GuardBroken || Event == EWeaponCombatEvent::Staggered)
     {
         if (auto* Anim = Cast<USwordAnimation>(GetMesh()->GetAnimInstance()))
         {
@@ -211,7 +213,8 @@ void ADarkSwordCharacter::ReactToCombat(EWeaponCombatEvent Event)
             Anim->GuardHitStartTime = GetWorld()->GetTimeSeconds();
         }
     }
-    if (Event == EWeaponCombatEvent::Deflected || Event == EWeaponCombatEvent::GuardBroken || Event == EWeaponCombatEvent::Death)
+    if (Event == EWeaponCombatEvent::Deflected || Event == EWeaponCombatEvent::GuardBroken
+        || Event == EWeaponCombatEvent::Staggered || Event == EWeaponCombatEvent::Death)
     {
         WeaponTrace->CloseSwing();
         SetWeaponGuard(false);
@@ -367,6 +370,8 @@ void AVillagePlayerController::OnPossess(APawn* InPawn)
     bThirdPerson=false;
     WeaponProfiles.Reset();
     bLoadoutApplied=false;
+    PendingSkill = NAME_None;
+    DodgeRemaining = 0.f;
     auto* DefaultProfile = UWeaponAnimProfile::CreateNative(this, TEXT("t1_iron_sword"));
     WeaponProfiles.Add(DefaultProfile->ItemId, DefaultProfile);
     Fighter->MountWeapon(DefaultProfile, true);
@@ -413,6 +418,8 @@ void AVillagePlayerController::SetupInputComponent()
     InputComponent->BindKey(EKeys::C,IE_Pressed,this,&AVillagePlayerController::ToggleCrouch);
     InputComponent->BindKey(EKeys::SpaceBar,IE_Pressed,this,&AVillagePlayerController::StartJump);
     InputComponent->BindKey(EKeys::SpaceBar,IE_Released,this,&AVillagePlayerController::EndJump);
+    InputComponent->BindKey(EKeys::Q,IE_Pressed,this,&AVillagePlayerController::UseSkillKey);
+    InputComponent->BindKey(EKeys::LeftAlt,IE_Pressed,this,&AVillagePlayerController::DodgeKey);
     InputComponent->BindKey(EKeys::F1,IE_Pressed,this,&AVillagePlayerController::ToggleHints);
     InputComponent->BindKey(EKeys::Escape,IE_Pressed,this,&AVillagePlayerController::QuitPractice);
     InputComponent->BindAxisKey(EKeys::MouseX,this,&AVillagePlayerController::LookHorizontal);
@@ -422,12 +429,14 @@ void AVillagePlayerController::PlayerTick(float Delta)
 {
     Super::PlayerTick(Delta);
     if (!Fighter || !Animation) return;
+    UpdateSkillAndDodge(Delta);
     UpdateExpedition();
     Fighter->UpdateGuardView(bGuardActive && Fighter->HasOffHand(), FRotator::NormalizeAxis(GetControlRotation().Pitch), Delta, !bThirdPerson);
     if (!ReelDir.IsEmpty()) TickSwingAudit();
     const FVector Input(float(IsInputKeyDown(EKeys::W))-float(IsInputKeyDown(EKeys::S)),
                         float(IsInputKeyDown(EKeys::D))-float(IsInputKeyDown(EKeys::A)),0);
-    Fighter->AddMovementInput(FRotator(0,GetControlRotation().Yaw,0).RotateVector(Input.GetSafeNormal()));
+    if (DodgeRemaining <= 0.f)
+        Fighter->AddMovementInput(FRotator(0,GetControlRotation().Yaw,0).RotateVector(Input.GetSafeNormal()));
     UpdateMotion(Delta);
 }
 void AVillagePlayerController::StartJump(){if (Fighter && !Fighter->bIsCrouched) Fighter->Jump();}

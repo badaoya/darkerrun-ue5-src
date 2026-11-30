@@ -21,16 +21,17 @@ public:
     void Depart(EDarkerMap Map);
     void PreviewTier(int32 Tier);
     FString GetInteractionPrompt() const;
-    float GetStaminaFraction() const;
     const UCombatAttributeComponent* GetCombatAttributes() const;
     float GetExtractionProgress() const { return ExtractionElapsed / 3.f; }
     int32 GetPlayerHealth() const;
     bool UseBandage(EDarkerContainer From, FGuid Id, FString& Error);
+    bool UseConsumable(EDarkerContainer From, FGuid Id, FString& Error);
     bool AcknowledgeSummary(FString& Error);
     bool UpgradeHideout(FString& Error);
 
 protected:
     bool UsesModernCombat() const override;
+    bool CanStartCombatInput() const override { return !Panel && !bChangingMap; }
     void UseDeparture() override;
     void QuitPractice() override;
 
@@ -40,6 +41,7 @@ private:
     void OpenInventory(bool bExternal, EDarkerContainer External);
     void ToggleInventory();
     void UseShortcutBandage();
+    void RefreshCombatEquipment();
     void UpdateRun(float DeltaSeconds);
     void UpdateRunAfterActors(UWorld* World, ELevelTick TickType, float DeltaSeconds);
     void ShowStatus(const FString& Message);
@@ -55,6 +57,9 @@ private:
     bool bChangingMap = false;
     bool bInitializedDuelHealth = false;
     FDelegateHandle RunTickHandle;
+    TWeakObjectPtr<ADarkSwordCharacter> CombatLoadoutPawn;
+    int64 EquipmentRevision = INDEX_NONE;
+    float LastCarriedWeight = -1.f;
 
 #if !UE_BUILD_SHIPPING
     void TickM1QA(float DeltaSeconds);
@@ -66,6 +71,7 @@ private:
     float M4StepSeconds = 0.f;
     double M4RenderWarmupStart = 0.;
     bool bM4BossCapture = false;
+    TWeakObjectPtr<AActor> M6GuardSample;
     FString M3Output;
     FString M3Phase;
     int32 M3Frame = 0;

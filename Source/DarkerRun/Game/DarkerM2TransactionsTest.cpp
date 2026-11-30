@@ -81,7 +81,7 @@ bool FDarkerSaveRecoveryTest::RunTest(const FString& Parameters)
     Save = Slots.ReadLegacy();
     if (!TestNotNull(TEXT("Read the legacy fixture from the selected profile, not the player slot"), Save))
         return false;
-    if (!TestTrue(TEXT("Migrates the v1 balance and tier"), Save->InitializeInventoryFromLegacy()))
+    if (!TestTrue(TEXT("ReadLegacy has migrated the v1 balance and tier"), Save->SaveVersion == 3 && Save->Validate()))
         return false;
     Save->Generation = 1;
     const FGuid FirstRevision = Save->Revision = FGuid::NewGuid();

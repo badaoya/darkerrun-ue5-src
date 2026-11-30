@@ -14,12 +14,36 @@ struct FDarkerRecipe
     FDarkerItemAffix Affix;
 };
 
-struct FDarkerEquipmentBonuses
+struct FDarkerUpgrade
 {
-    float DamageMultiplier = 1.f;
-    float PoiseMultiplier = 1.f;
-    float BlockCostMultiplier = 1.f;
-    int32 BonusHealth = 0;
+    FName Stone;
+    int32 StoneCount;
+    int32 Gold;
+    int32 Tier;
+    float DamageMultiplier;
+    float PoiseBonus;
+};
+
+struct FDarkerInfusionRule
+{
+    FName Whetblade;
+    int32 Tier;
+    float DamageMultiplier;
+    float PoiseBonus;
+    float CooldownMultiplier;
+    float WeightDelta;
+    ECombatStatus Status = ECombatStatus::None;
+    float Buildup = 0.f;
+};
+
+struct FDarkerBossBlueprint
+{
+    FName Remembrance;
+    FName Weapon;
+    int32 Ore;
+    int32 Gold;
+    FName Stone;
+    int32 StoneCount;
 };
 
 namespace DarkerCrafting
@@ -29,5 +53,8 @@ namespace DarkerCrafting
     FString MissingMaterials(const FDarkerRecipe& Recipe, const FDarkerInventoryState& Inventory, int32 Tier);
     bool Forge(FDarkerInventoryState& Inventory, int32 Tier, FName Product, FString& Error);
     FString AffixText(const FDarkerItemAffix& Affix);
-    FDarkerEquipmentBonuses EquipmentBonuses(const FDarkerInventoryState& Inventory);
+    const FDarkerUpgrade* Upgrade(int32 Level);
+    const FDarkerInfusionRule& Infusion(EDarkerInfusion Id);
+    TConstArrayView<FDarkerBossBlueprint> BossBlueprints();
+    FCombatEquipment EquipmentBonuses(const FDarkerInventoryState& Inventory);
 }

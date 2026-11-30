@@ -74,12 +74,6 @@ void UDarkerBattleHUDWidget::NativeOnInitialized()
     auto* VitSlot = PlayerCluster->AddChildToVerticalBox(VitalityBox);
     VitSlot->SetHorizontalAlignment(HAlign_Center);
 
-    auto [StaminaBox, StaminaBar] = BuildMeter(308.f, 20.f, TEXT("T_UI_Bar_Fill_Stamina"), &StaminaText, 11.f);
-    Exertion = StaminaBar;
-    auto* StamSlot = PlayerCluster->AddChildToVerticalBox(StaminaBox);
-    StamSlot->SetHorizontalAlignment(HAlign_Center);
-    StamSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
-
     auto* TierRibbon = DarkerUI::RibbonFrame(*WidgetTree, FMargin(28.f, 3.f), FLinearColor(1.f, 1.f, 1.f, 0.68f));
     TierText = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 12.f, DarkerUI::BrightGold);
     TierText->SetJustification(ETextJustify::Center);
@@ -166,15 +160,6 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
         VitalityText->SetText(FText::FromString(FString::Printf(TEXT("生命   %d / %d"), Health, MaxHealth)));
         Vitality->SetPercent(static_cast<float>(Health) / FMath::Max(1, MaxHealth));
     }
-    Exertion->SetPercent(Controller.GetStaminaFraction());
-    const int32 MaxStamina = Attributes ? FMath::RoundToInt(Attributes->GetMaxStamina()) : 100;
-    const int32 Stamina = Attributes ? FMath::FloorToInt(Attributes->GetStamina()) : MaxStamina;
-    if (Stamina != LastStamina)
-    {
-        LastStamina = Stamina;
-        StaminaText->SetText(FText::FromString(FString::Printf(TEXT("体力  %d / %d"), Stamina, MaxStamina)));
-    }
-
     const auto* Instance = Controller.GetGameInstance<UDarkerGameInstance>();
     if (Instance && Instance->GetHideoutTier() != LastTier)
     {
@@ -229,6 +214,7 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
         case EWeaponCombatEvent::ReceivedHit: Event = TEXT("受  击"); EventColor = DarkerUI::Crimson; break;
         case EWeaponCombatEvent::Deflected: Event = TEXT("弹  刀"); EventColor = DarkerUI::Gold; break;
         case EWeaponCombatEvent::GuardBroken: Event = TEXT("破  防"); EventColor = DarkerUI::Crimson; break;
+        case EWeaponCombatEvent::Staggered: Event = TEXT("失  衡"); EventColor = DarkerUI::Crimson; break;
         default: break;
         }
     }

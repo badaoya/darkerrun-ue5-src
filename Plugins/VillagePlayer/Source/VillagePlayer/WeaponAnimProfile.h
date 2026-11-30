@@ -53,8 +53,6 @@ public:
     UPROPERTY(EditAnywhere, Category="Combat") float AttackSpeed = 1.f;
     UPROPERTY(EditAnywhere, Category="Combat") float Damage = 20.f;
     UPROPERTY(EditAnywhere, Category="Combat") float PoiseDamage = 24.f;
-    UPROPERTY(EditAnywhere, Category="Combat") float StaminaCost = 12.f;
-    UPROPERTY(EditAnywhere, Category="Combat") float GuardCostMultiplier = 1.f;
     UPROPERTY(EditAnywhere, Category="Combat") TObjectPtr<USoundBase> HitSound;
     UPROPERTY(EditAnywhere, Category="Combat") TObjectPtr<USoundBase> BlockSound;
 

@@ -61,7 +61,7 @@ void ADarkerPlayerController::TickM3QA(float Delta)
     };
     if (QAElapsed > 65.f)
     {
-        UE_LOG(LogTemp, Display, TEXT("M3 QA timeout step=%d PlayerHP=%.1f stamina=%.1f"), QAStep, QAPlayer->Combat->GetHP(), QAPlayer->Combat->GetStamina());
+        UE_LOG(LogTemp, Display, TEXT("M3 QA timeout step=%d PlayerHP=%.1f guard=%.1f"), QAStep, QAPlayer->Combat->GetHP(), QAPlayer->Combat->GetGuardPoise());
         Stop(TEXT("scenario timed out"), false);
         return;
     }
@@ -157,11 +157,13 @@ void ADarkerPlayerController::TickM3QA(float Delta)
         break;
     case 1:
         PointAt(*ShieldGuard);
-        if (QAPlayer->Combat->GetEvent() == EWeaponCombatEvent::Block && QAPlayer->Combat->GetStamina() < QAPlayer->Combat->GetMaxStamina())
+        if (QAPlayer->Combat->GetEvent() == EWeaponCombatEvent::Block
+            && QAPlayer->Combat->GetGuardPoise() < QAPlayer->Combat->GetMaxGuardPoise()
+            && QAPlayer->Combat->GetHP() < QAPlayer->Combat->GetMaxHP())
         {
             Capture(TEXT("02_sword_guard_deflect.png"));
-            UE_LOG(LogTemp, Display, TEXT("M3 QA shield block stamina=%.1f attacker_event=%d"),
-                QAPlayer->Combat->GetStamina(), static_cast<int32>(ShieldGuard->Combat->GetEvent()));
+            UE_LOG(LogTemp, Display, TEXT("M3 QA shield block HP=%.1f guard=%.1f attacker_event=%d"),
+                QAPlayer->Combat->GetHP(), QAPlayer->Combat->GetGuardPoise(), static_cast<int32>(ShieldGuard->Combat->GetEvent()));
             Tap(EKeys::LeftMouseButton);
             Step(2);
         }
@@ -187,6 +189,12 @@ void ADarkerPlayerController::TickM3QA(float Delta)
                 Stop(*Error, false);
                 break;
             }
+            // Hold the target in an action with slightly depleted poise. The M6 axe must still
+            // break body poise on a nonlethal hit before this scenario checks death and loot.
+            FCombatHitSpec Setup;
+            Setup.PoiseDamage = 5.f;
+            Heavy->Combat->ApplyCombatHit(Setup);
+            Heavy->Combat->SetBusy(true);
             Tap(EKeys::V);
             QAPlayer->Boom->SocketOffset = FVector(0, 78, 12);
             SetControlRotation(FRotator(0, QAPlayer->GetActorRotation().Yaw + 180., 0));
@@ -295,6 +303,10 @@ void ADarkerPlayerController::TickM3QA(float Delta)
             ShieldGuard->SetActorLocationAndRotation(Position, Front.Rotation(), false, nullptr, ETeleportType::ResetPhysics);
             ShieldGuard->SetActorHiddenInGame(false);
             ShieldGuard->SetActorEnableCollision(true);
+            // The preceding swings exercise the torso. Isolate the real shield collider for the guard-poise sample.
+            for (auto* Target : TInlineComponentArray<UBoxComponent*>(ShieldGuard))
+                if (Target->GetFName() == TEXT("CombatTorso"))
+                    Target->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             ShieldGuard->SetWeaponGuard(true);
             ShieldGuard->UpdateLocomotion(true);
             PointAt(*ShieldGuard);
@@ -313,17 +325,18 @@ void ADarkerPlayerController::TickM3QA(float Delta)
             const FVector TowardShield = Front * 100. + Across * FVector::DotProduct(Offset, Across) * .75;
             SetControlRotation(FRotator(0, TowardShield.Rotation().Yaw, 0));
             if (M3Frame % 30 == 0)
-                UE_LOG(LogTemp, Display, TEXT("M3 QA raised shield offset %s, stamina %.1f, poise %.1f"),
-                    *Offset.ToCompactString(), ShieldGuard->Combat->GetStamina(), ShieldGuard->Combat->GetPoise());
+                UE_LOG(LogTemp, Display, TEXT("M3 QA raised shield offset %s, guard %.1f, poise %.1f"),
+                    *Offset.ToCompactString(), ShieldGuard->Combat->GetGuardPoise(), ShieldGuard->Combat->GetPoise());
         }
-        if (ShieldGuard->Combat->GetEvent() == EWeaponCombatEvent::GuardBroken && ShieldGuard->Combat->GetHP() == M3LastHP
-            && ShieldGuard->Combat->GetStamina() < ShieldGuard->Combat->GetMaxStamina() && !ShieldGuard->Combat->IsGuarding())
+        if (ShieldGuard->Combat->GetEvent() == EWeaponCombatEvent::GuardBroken && ShieldGuard->Combat->GetHP() < M3LastHP
+            && ShieldGuard->Combat->GetGuardPoise() == 0.f && !ShieldGuard->Combat->IsGuarding())
         {
             Capture(TEXT("03b_axe_breaks_raised_shield.png"));
             Step(12);
             break;
         }
-        if (M3ActionTime > 13.f || ShieldGuard->Combat->GetHP() < M3LastHP)
+        if (M3ActionTime > 13.f || ShieldGuard->Combat->GetEvent() == EWeaponCombatEvent::ReceivedHit
+            || ShieldGuard->Combat->GetHP() <= 0.f)
         {
             Stop(TEXT("raised shield did not break from a frontal prop contact"), false);
             break;

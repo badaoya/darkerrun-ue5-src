@@ -27,7 +27,6 @@ UMonsterDefinition* UMonsterDefinition::CreateNative(UObject* Outer, FName InId)
         Def->DisplayName = NSLOCTEXT("Monsters", "HeavyAxeman", "重装斧手");
         Def->HP = 140.f;
         Def->Poise = 115.f;
-        Def->Stamina = 125.f;
         Def->AttackSpeed = .78f;
         Def->DamageMultiplier = .82f;
         Def->DeflectedSeconds = 2.25f;

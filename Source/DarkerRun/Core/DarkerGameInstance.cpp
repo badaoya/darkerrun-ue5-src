@@ -1,4 +1,5 @@
 #include "Core/DarkerGameInstance.h"
+#include "Algo/Find.h"
 #include "Core/DarkerSaveGame.h"
 #include "Extraction/DarkerSaveSlots.h"
 #include "Game/DarkerAudio.h"
@@ -68,11 +69,18 @@ void UDarkerGameInstance::Init()
         SaveDirectory = FPaths::ProjectSavedDir() / TEXT("SaveGames");
 
     const FDarkerSaveSlots Slots(SaveDirectory);
+    bool bMigrated = false;
     if (!bTransient)
-        Progress = Slots.ReadLatest();
+        Progress = Slots.ReadLatest(&bMigrated);
     if (Progress)
     {
         bCanWriteProgress = true;
+        if (bMigrated)
+        {
+            FString Error;
+            if (!Commit(CopyProgress(), Error))
+                UE_LOG(LogTemp, Warning, TEXT("M6 migration could not publish; source generation retained: %s"), *Error);
+        }
         UE_LOG(LogTemp, Display, TEXT("M2 save loaded generation=%lld tier=%d"), Progress->Generation, Progress->HideoutTier);
         return;
     }
@@ -87,13 +95,12 @@ void UDarkerGameInstance::Init()
     const bool bLegacyExists = !bTransient && IFileManager::Get().FileExists(*Slots.LegacyPath());
     if (bLegacyExists)
         Progress = Slots.ReadLegacy();
+    bCanWriteProgress = Progress != nullptr;
     if (!Progress)
+    {
         Progress = NewObject<UDarkerSaveGame>(this);
-    else
-        bCanWriteProgress = true;
-    bCanWriteProgress |= !bLegacyExists;
-    if (!Progress->InitializeInventoryFromLegacy())
-        bCanWriteProgress = false;
+        bCanWriteProgress = !bLegacyExists && Progress->InitializeInventoryFromLegacy();
+    }
     if (!bLegacyExists && !bLegacyQA && !FParse::Param(Command, TEXT("DarkerM2QA")) && bCanWriteProgress)
         Progress->Inventory.Stash.Insert(DarkerItems::Create(TEXT("t2_battle_axe")));
 
@@ -210,6 +217,19 @@ bool UDarkerGameInstance::SettleRun(FGuid Id, EDarkerReturn Result, FString& Err
 
     if (Result == EDarkerReturn::Victory)
     {
+        if (Items.HasEquippedTalisman(TEXT("tali_greed_scarab")))
+        {
+            static const FName GoldId(TEXT("currency_gold"));
+            const int32 Earned = Items.CountOwned(GoldId) - Candidate->ActiveRun.Before.CountOwned(GoldId);
+            int32 Bonus = FMath::Max(0, Earned / 5);
+            while (Bonus > 0)
+            {
+                const auto Gold = DarkerItems::Create(GoldId, FMath::Min(Bonus, DarkerItems::Find(GoldId)->MaxStack));
+                if (!Items.Backpack.Insert(Gold) && !Items.Pouch.Insert(Gold))
+                    break;
+                Bonus -= Gold.StackCount;
+            }
+        }
         TArray<FDarkerGridEntry> Remainder;
         for (const auto& Entry : Items.Backpack.Entries)
         {
@@ -285,25 +305,45 @@ bool UDarkerGameInstance::RecordHealth(int32 Health, FString& Error)
 
 bool UDarkerGameInstance::UseBandage(EDarkerContainer From, FGuid Id, int32 Health, FString& Error)
 {
-    if (!IsExpedition() || (From != EDarkerContainer::Backpack && From != EDarkerContainer::Pouch)
-        || Health <= 0 || Health >= Progress->PlayerMaxHealth())
+    const auto* Entry = Progress->Inventory.Get(From).Find(Id);
+    if (!Entry || Entry->Item.ItemId != TEXT("cons_bandage"))
     {
-        Error = TEXT("仅可在探险中受伤且存活时使用绷带。");
+        Error = TEXT("未找到随身绷带。");
+        return false;
+    }
+    return ConsumeSupply(From, Id, Health, Error);
+}
+
+bool UDarkerGameInstance::ConsumeSupply(EDarkerContainer From, FGuid Id, int32 Health, FString& Error)
+{
+    if (!IsExpedition() || (From != EDarkerContainer::Backpack && From != EDarkerContainer::Pouch) || Health <= 0)
+    {
+        Error = TEXT("仅可在探险中使用随身补给。");
         return false;
     }
     auto* Candidate = CopyProgress();
     auto& Container = Candidate->Inventory.Get(From);
     const auto* Entry = Container.Find(Id);
-    if (!Entry || Entry->Item.ItemId != FName(TEXT("cons_bandage")))
+    const FName Item = Entry ? Entry->Item.ItemId : NAME_None;
+    const int32 Heal = Item == TEXT("cons_bandage") ? 30 : Item == TEXT("cons_crimson_flask") ? 70 : 0;
+    static const TSet<FName> OtherSupplies = {TEXT("cons_blood_salve"), TEXT("cons_bolus_bleed"),
+        TEXT("cons_bolus_frost"), TEXT("cons_bolus_rot"), TEXT("cons_grease_blood"),
+        TEXT("cons_grease_frost"), TEXT("cons_grease_fire")};
+    if (!Heal && !OtherSupplies.Contains(Item))
     {
-        Error = TEXT("未找到随身绷带。");
+        Error = TEXT("这件物品无法直接使用。");
+        return false;
+    }
+    if (Heal && Health >= Candidate->PlayerMaxHealth())
+    {
+        Error = TEXT("生命已满。");
         return false;
     }
     const int32 Index = Entry - Container.Entries.GetData();
     if (--Container.Entries[Index].Item.StackCount == 0)
         Container.Entries.RemoveAt(Index);
     ++Container.Version;
-    Candidate->ActiveRun.Health = FMath::Min(Candidate->PlayerMaxHealth(), Health + 30);
+    Candidate->ActiveRun.Health = FMath::Min(Candidate->PlayerMaxHealth(), Health + Heal);
     return Commit(Candidate, Error);
 }
 
@@ -401,16 +441,164 @@ bool UDarkerGameInstance::UpgradeHideout(FString& Error)
 
 bool UDarkerGameInstance::ForgeItem(FName Product, FString& Error)
 {
-    if (CurrentMap != EDarkerMap::Hideout || Progress->ActiveRun.IsActive())
-    {
-        Error = TEXT("请在营地打造装备。");
-        return false;
-    }
-    auto* Candidate = CopyProgress();
-    if (!DarkerCrafting::Forge(Candidate->Inventory, Candidate->HideoutTier, Product, Error) || !Commit(Candidate, Error))
+    auto* Candidate = CopyForgeProgress(Error);
+    if (!Candidate || !DarkerCrafting::Forge(Candidate->Inventory, Candidate->HideoutTier, Product, Error)
+        || !Commit(Candidate, Error))
         return false;
     DarkerAudio::Play(this, TEXT("Forge_Hit"));
     return true;
+}
+
+namespace
+{
+FDarkerGridEntry* FindOwnedEntry(FDarkerInventoryState& Inventory, FGuid Id, FDarkerInventoryContainer*& Container)
+{
+    for (auto* Owned : {&Inventory.Stash, &Inventory.Backpack, &Inventory.Pouch, &Inventory.Equipment})
+        if (auto* Entry = Owned->Entries.FindByPredicate([Id](const auto& Entry) { return Entry.Item.InstanceId == Id; }))
+        {
+            Container = Owned;
+            return Entry;
+        }
+    return nullptr;
+}
+
+bool PayForgeCost(FDarkerInventoryState& Inventory, FName Id, int32 Count)
+{
+    const int32 FromStash = Inventory.Stash.Consume(Id, Count);
+    return FromStash + Inventory.Backpack.Consume(Id, Count - FromStash) == Count;
+}
+
+bool DeliverForgedWeapon(FDarkerInventoryState& Inventory, FName Weapon, FString& Error)
+{
+    const auto Item = DarkerItems::Create(Weapon);
+    for (auto* Container : {&Inventory.Stash, &Inventory.Backpack})
+        if (Container->Insert(Item))
+        {
+            ++Container->Version;
+            return true;
+        }
+    Error = TEXT("仓库和背包空间不足。");
+    return false;
+}
+}
+
+UDarkerSaveGame* UDarkerGameInstance::CopyForgeProgress(FString& Error)
+{
+    if (CurrentMap == EDarkerMap::Hideout && !Progress->ActiveRun.IsActive())
+        return CopyProgress();
+    Error = TEXT("请在营地打造装备。");
+    return nullptr;
+}
+
+bool UDarkerGameInstance::UpgradeItem(FGuid InstanceId, FString& OutError)
+{
+    auto* Candidate = CopyForgeProgress(OutError);
+    if (!Candidate) return false;
+    auto& Inventory = Candidate->Inventory;
+    FDarkerInventoryContainer* Container = nullptr;
+    auto* Entry = FindOwnedEntry(Inventory, InstanceId, Container);
+    const auto* Definition = Entry ? DarkerItems::Find(Entry->Item.ItemId) : nullptr;
+    const auto* Level = Entry ? DarkerCrafting::Upgrade(Entry->Item.UpgradeLevel + 1) : nullptr;
+    if (!Definition || Definition->Category != EDarkerItemCategory::Weapon || !Level || Candidate->HideoutTier < Level->Tier)
+    {
+        OutError = TEXT("武器或营地等级不满足强化条件。");
+        return false;
+    }
+    const int32 Gold = Entry->Item.UpgradeLevel >= 3 && Candidate->UnlockedWhetblades.Contains(TEXT("whetblade_somber"))
+        ? Level->Gold * 3 / 4 : Level->Gold;
+    // Cost removal can invalidate pointers into the weapon's container.
+    if (!PayForgeCost(Inventory, Level->Stone, Level->StoneCount) || !PayForgeCost(Inventory, TEXT("currency_gold"), Gold))
+    {
+        OutError = TEXT("锻造石或金币不足。");
+        return false;
+    }
+    ++FindOwnedEntry(Inventory, InstanceId, Container)->Item.UpgradeLevel;
+    ++Container->Version;
+    return Commit(Candidate, OutError);
+}
+
+bool UDarkerGameInstance::InfuseItem(FGuid InstanceId, EDarkerInfusion NewInfusion, FString& OutError)
+{
+    auto* Candidate = CopyForgeProgress(OutError);
+    if (!Candidate) return false;
+    auto& Inventory = Candidate->Inventory;
+    FDarkerInventoryContainer* Container = nullptr;
+    auto* Entry = FindOwnedEntry(Inventory, InstanceId, Container);
+    const auto* Definition = Entry ? DarkerItems::Find(Entry->Item.ItemId) : nullptr;
+    const auto& Rule = DarkerCrafting::Infusion(NewInfusion);
+    if (!Definition || !Definition->bCanInfuse || Entry->Item.Infusion == NewInfusion || NewInfusion > EDarkerInfusion::Frost
+        || Candidate->HideoutTier < Rule.Tier || (!Rule.Whetblade.IsNone() && !Candidate->UnlockedWhetblades.Contains(Rule.Whetblade)))
+    {
+        OutError = TEXT("当前武器、砥石或营地等级不满足质变条件。");
+        return false;
+    }
+    if (!PayForgeCost(Inventory, TEXT("mat_iron_ore"), 1) || !PayForgeCost(Inventory, TEXT("currency_gold"), 25))
+    {
+        OutError = TEXT("质变需要 1 铁矿和 25 金币。");
+        return false;
+    }
+    FindOwnedEntry(Inventory, InstanceId, Container)->Item.Infusion = NewInfusion;
+    ++Container->Version;
+    return Commit(Candidate, OutError);
+}
+
+bool UDarkerGameInstance::SacrificeWhetblade(FGuid InstanceId, FString& OutError)
+{
+    auto* Candidate = CopyForgeProgress(OutError);
+    if (!Candidate) return false;
+    FDarkerInventoryContainer* Container = nullptr;
+    const auto* Entry = FindOwnedEntry(Candidate->Inventory, InstanceId, Container);
+    const auto* Definition = Entry ? DarkerItems::Find(Entry->Item.ItemId) : nullptr;
+    if (!Definition || Definition->Category != EDarkerItemCategory::Whetblade
+        || Candidate->UnlockedWhetblades.Contains(Definition->ItemId))
+    {
+        OutError = TEXT("未找到尚未解锁的砥石。");
+        return false;
+    }
+    Candidate->UnlockedWhetblades.Add(Definition->ItemId);
+    Container->Entries.RemoveAt(Entry - Container->Entries.GetData());
+    ++Container->Version;
+    return Commit(Candidate, OutError);
+}
+
+bool UDarkerGameInstance::SacrificeRemembrance(FGuid InstanceId, FString& OutError)
+{
+    auto* Candidate = CopyForgeProgress(OutError);
+    if (!Candidate) return false;
+    FDarkerInventoryContainer* Container = nullptr;
+    const auto* Entry = FindOwnedEntry(Candidate->Inventory, InstanceId, Container);
+    const auto* Blueprint = Entry ? Algo::FindBy(DarkerCrafting::BossBlueprints(), Entry->Item.ItemId,
+        &FDarkerBossBlueprint::Remembrance) : nullptr;
+    if (!Blueprint || Candidate->UnlockedBossBlueprints.Contains(Blueprint->Weapon))
+    {
+        OutError = TEXT("未找到尚未解锁的首领追忆。");
+        return false;
+    }
+    Container->Entries.RemoveAt(Entry - Container->Entries.GetData());
+    ++Container->Version;
+    Candidate->UnlockedBossBlueprints.Add(Blueprint->Weapon);
+    return DeliverForgedWeapon(Candidate->Inventory, Blueprint->Weapon, OutError) && Commit(Candidate, OutError);
+}
+
+bool UDarkerGameInstance::RecastBossWeapon(FName WeaponId, FString& OutError)
+{
+    auto* Candidate = CopyForgeProgress(OutError);
+    if (!Candidate) return false;
+    const auto* Blueprint = Algo::FindBy(DarkerCrafting::BossBlueprints(), WeaponId, &FDarkerBossBlueprint::Weapon);
+    if (!Blueprint || !Candidate->UnlockedBossBlueprints.Contains(WeaponId))
+    {
+        OutError = TEXT("首领武器图纸尚未解锁。");
+        return false;
+    }
+    auto& Inventory = Candidate->Inventory;
+    if (!PayForgeCost(Inventory, TEXT("mat_iron_ore"), Blueprint->Ore)
+        || !PayForgeCost(Inventory, TEXT("currency_gold"), Blueprint->Gold)
+        || !PayForgeCost(Inventory, Blueprint->Stone, Blueprint->StoneCount))
+    {
+        OutError = TEXT("重铸材料不足。");
+        return false;
+    }
+    return DeliverForgedWeapon(Inventory, WeaponId, OutError) && Commit(Candidate, OutError);
 }
 
 #if !UE_BUILD_SHIPPING
@@ -422,7 +610,7 @@ bool UDarkerGameInstance::SeedM4QA(FString& Error)
     auto* Candidate = CopyProgress();
     auto& Stash = Candidate->Inventory.Stash;
     for (const auto& Material : TArray<FDarkerItemYield>{{TEXT("currency_gold"), 950}, {TEXT("currency_gold"), 950},
-        {TEXT("sigil_hearth"), 8}, {TEXT("sigil_ward"), 5}, {TEXT("mat_iron_ore"), 20},
+        {TEXT("sigil_hearth"), 9}, {TEXT("sigil_ward"), 5}, {TEXT("mat_iron_ore"), 20},
         {TEXT("mat_iron_ore"), 20}, {TEXT("mat_iron_ore"), 20}, {TEXT("mat_iron_ore"), 20}})
         if (!Stash.Insert(DarkerItems::Create(Material.ItemId, Material.Count))) return false;
     Candidate->Inventory.Backpack.Insert(DarkerItems::Create(TEXT("cons_bandage"), 5));

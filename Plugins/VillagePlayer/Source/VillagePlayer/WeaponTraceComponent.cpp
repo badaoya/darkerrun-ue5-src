@@ -33,17 +33,19 @@ void UWeaponTraceComponent::SetProfile(UWeaponAnimProfile* Value)
 void UWeaponTraceComponent::SetGuarding(bool bGuarding, bool bWithShield, const FTransform* ShieldMount)
 {
     Attributes->SetGuarding(bGuarding);
-    bShield = bWithShield;
+    bShield = bWithShield && Attributes->CanBlock();
     UpdateGuardShape(ShieldMount);
 }
 
-void UWeaponTraceComponent::BeginSwing(UAnimInstance* InAnimation, UAnimMontage* InMontage, const FWeaponAttack& Attack, float Multiplier)
+void UWeaponTraceComponent::BeginSwing(UAnimInstance* InAnimation, UAnimMontage* InMontage, const FWeaponAttack& Attack,
+    float Multiplier, bool bFinisher)
 {
     CloseSwing();
     Animation = InAnimation;
     Montage = InMontage;
     Swing = Attack;
     DamageScale = Multiplier;
+    bFinisherSwing = bFinisher;
     ++SwingId;
     LastBlade = Blade->GetComponentTransform();
     LastPosition = 0.f;
@@ -85,7 +87,7 @@ void UWeaponTraceComponent::CloseSwing()
 
 void UWeaponTraceComponent::UpdateGuardShape(const FTransform* ShieldMount)
 {
-    auto* Prop = bShield ? Shield.Get() : Blade.Get();
+    auto* Prop = bShield ? Shield.Get() : nullptr;
     if (!Attributes->IsGuarding() || !Prop || !Prop->GetStaticMesh())
     {
         GuardShape->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -226,17 +228,19 @@ bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
     }
     HitThisSwing.Add(Target);
     const FVector SoundPosition = Hit.Location;
-    const float Damage = Attributes->ScaleAttackDamage(Profile->Damage * DamageScale);
-    const float Poise = Attributes->ScalePoiseDamage(Profile->PoiseDamage * DamageScale);
-    if (bDefensiveProp)
+    auto Spec = Attributes->MakeAttackHit(Profile->Damage, Profile->PoiseDamage, DamageScale);
+    Spec.bShieldContact = bDefensiveProp;
+    const bool bFinisher = bFinisherSwing || TargetStats->GetEvent() == EWeaponCombatEvent::GuardBroken;
+    const auto Result = TargetStats->ApplyCombatHit(Spec);
+    if (Result.bEvaded || Result.Event == EWeaponCombatEvent::None) return false;
+    Attributes->OnAttackResolved(Result, bFinisher);
+    if (Result.bBlocked)
     {
-        const float GuardScale = Defense->Profile ? Defense->Profile->GuardCostMultiplier : 1.f;
         if (Defense->Profile && Defense->Profile->BlockSound)
             UGameplayStatics::PlaySoundAtLocation(this, Defense->Profile->BlockSound, SoundPosition);
-        TargetStats->ReceiveGuardHit((Damage * .65f + 5.f) * GuardScale, Poise * .8f);
-        UE_LOG(LogTemp, Display, TEXT("M3 blade deflected swing=%u %s -> %s stamina=%.1f poise=%.1f broken=%d"),
-            SwingId, *GetNameSafe(GetOwner()), *GetNameSafe(Target), TargetStats->GetStamina(), TargetStats->GetPoise(),
-            TargetStats->GetEvent() == EWeaponCombatEvent::GuardBroken);
+        UE_LOG(LogTemp, Display, TEXT("M3 blade deflected swing=%u %s -> %s chip=%.1f guard=%.1f broken=%d"),
+            SwingId, *GetNameSafe(GetOwner()), *GetNameSafe(Target), Result.Damage, TargetStats->GetGuardPoise(),
+            Result.Event == EWeaponCombatEvent::GuardBroken);
         CloseSwing();
         Attributes->Interrupt(EWeaponCombatEvent::Deflected, DeflectedSeconds);
         return true;
@@ -244,7 +248,6 @@ bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
 
     if (Profile->HitSound)
         UGameplayStatics::PlaySoundAtLocation(this, Profile->HitSound, SoundPosition);
-    TargetStats->ReceiveBodyHit(Damage, Poise);
     Attributes->Notify(EWeaponCombatEvent::InflictedHit);
     Attributes->Hitstop();
     TargetStats->Hitstop();

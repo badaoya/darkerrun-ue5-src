@@ -24,6 +24,7 @@ void AMonsterAIController::OnCombatEvent(EWeaponCombatEvent Event)
     case EWeaponCombatEvent::Death: Enter(EMonsterState::Dead); break;
     case EWeaponCombatEvent::GuardBroken: Enter(EMonsterState::GuardBroken); break;
     case EWeaponCombatEvent::Deflected: Enter(EMonsterState::Deflected); break;
+    case EWeaponCombatEvent::Staggered: Enter(EMonsterState::Deflected, .35f); break;
     case EWeaponCombatEvent::Block: Enter(EMonsterState::Riposte, .29f); break;
     default: break;
     }
@@ -121,7 +122,7 @@ void AMonsterAIController::Tick(float Delta)
     {
         Move(*Mob, Destination, Range > Def.StrikeDistance ? Def.Speed : 0.f, Delta);
         if (Range > Def.StrikeDistance) Enter(EMonsterState::Chase);
-        else if (Def.bShield && Mob->Combat->GetStamina() >= 20.f && Target->WeaponTrace->IsSwinging())
+        else if (Def.bShield && Target->WeaponTrace->IsSwinging())
         {
             Mob->PlayWeaponAction(Profile.GuardStart, 1.f, .16f, .20f, Profile.ShieldGuardStart);
             Mob->SetWeaponGuard(true);

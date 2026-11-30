@@ -35,11 +35,18 @@ UDarkerSaveGame* FDarkerSaveSlots::ReadLegacy() const
     if (Size <= 0 || Size > MaxSaveBytes || !FFileHelper::LoadFileToArray(Bytes, *Path) || Bytes.Num() != Size)
         return nullptr;
     auto* Save = Cast<UDarkerSaveGame>(UGameplayStatics::LoadGameFromMemory(Bytes));
-    // UE may omit properties equal to the old class defaults.
-    return Save && (Save->SaveVersion == 1 || Save->SaveVersion == 2) && Save->Generation == 0 ? Save : nullptr;
+    if (!Save || (Save->SaveVersion != 1 && Save->SaveVersion != 2) || Save->Generation != 0)
+        return nullptr;
+    // The original balance-only file predates inventory and may omit the version tag.
+    if (Save->SaveVersion == 2 && !Save->Revision.IsValid() && Save->Inventory.Backpack.Entries.IsEmpty()
+        && Save->Inventory.Pouch.Entries.IsEmpty() && Save->Inventory.Stash.Entries.IsEmpty()
+        && Save->Inventory.Equipment.Entries.IsEmpty() && !Save->ActiveRun.IsActive())
+        Save->SaveVersion = 1;
+    auto* Candidate = DuplicateObject<UDarkerSaveGame>(Save, GetTransientPackage());
+    return Candidate->MigrateToCurrent() ? Candidate : nullptr;
 }
 
-UDarkerSaveGame* FDarkerSaveSlots::Read(const FString& Path, int64 SlotParity) const
+UDarkerSaveGame* FDarkerSaveSlots::Read(const FString& Path, int64 SlotParity, bool& bMigrated) const
 {
     const int64 FileSize = IFileManager::Get().FileSize(*Path);
     if (FileSize <= ChecksumBytes || FileSize > MaxSaveBytes)
@@ -57,19 +64,30 @@ UDarkerSaveGame* FDarkerSaveSlots::Read(const FString& Path, int64 SlotParity) c
 
     Data.SetNum(PayloadSize);
     auto* Save = Cast<UDarkerSaveGame>(UGameplayStatics::LoadGameFromMemory(Data));
-    return Save && Save->Generation > 0 && (Save->Generation & 1) == SlotParity
-        && Save->Revision.IsValid() && Save->Validate() ? Save : nullptr;
+    if (!Save || Save->Generation <= 0 || (Save->Generation & 1) != SlotParity || !Save->Revision.IsValid())
+        return nullptr;
+    bMigrated = Save->SaveVersion != 3;
+    if (!bMigrated)
+        return Save->Validate() ? Save : nullptr;
+    auto* Candidate = DuplicateObject<UDarkerSaveGame>(Save, GetTransientPackage());
+    return Candidate->MigrateToCurrent() ? Candidate : nullptr;
 }
 
-UDarkerSaveGame* FDarkerSaveSlots::ReadLatest() const
+UDarkerSaveGame* FDarkerSaveSlots::ReadLatest(bool* bMigrated) const
 {
-    auto* A = Read(PathFor(1), 1);
-    auto* B = Read(PathFor(2), 0);
-    return A && (!B || A->Generation > B->Generation) ? A : B;
+    bool bMigratedA = false, bMigratedB = false;
+    auto* A = Read(PathFor(1), 1, bMigratedA);
+    auto* B = Read(PathFor(2), 0, bMigratedB);
+    const bool bUseA = A && (!B || A->Generation > B->Generation);
+    if (bMigrated)
+        *bMigrated = bUseA ? bMigratedA : B && bMigratedB;
+    return bUseA ? A : B;
 }
 
 bool FDarkerSaveSlots::Write(UDarkerSaveGame& Save, int64 ExpectedGeneration, FGuid ExpectedRevision) const
 {
+    if (!Save.Validate())
+        return false;
     auto& Files = FPlatformFileManager::Get().GetPlatformFile();
     if (!Files.CreateDirectoryTree(*Directory))
         return false;
@@ -98,8 +116,9 @@ bool FDarkerSaveSlots::Write(UDarkerSaveGame& Save, int64 ExpectedGeneration, FG
         if (!File || !File->Write(Data.GetData(), Data.Num()) || !File->Flush(true))
             return false;
     }
-    const auto* Verified = Read(Staging, Save.Generation & 1);
-    if (!Verified || Verified->Generation != Save.Generation || Verified->Revision != Save.Revision)
+    bool bMigrated = false;
+    const auto* Verified = Read(Staging, Save.Generation & 1, bMigrated);
+    if (!Verified || bMigrated || Verified->Generation != Save.Generation || Verified->Revision != Save.Revision)
         return false;
 
 #if PLATFORM_WINDOWS

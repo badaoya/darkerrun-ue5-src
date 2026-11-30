@@ -21,14 +21,22 @@ bool FDarkerForgeTest::RunTest(const FString& Parameters)
     auto* Save = Game->GetMutableProgressForTest();
     Save->HideoutTier = 3;
     Save->Inventory.Pouch.Dimensions = {3, 3};
-    Save->Inventory.Stash.Insert(DarkerItems::Create(TEXT("currency_gold"), 750));
-    Save->Inventory.Stash.Insert(DarkerItems::Create(TEXT("sigil_hearth"), 2));
-    Save->Inventory.Backpack.Insert(DarkerItems::Create(TEXT("sigil_ward"), 2));
+    Save->Inventory.Stash.Insert(DarkerItems::Create(TEXT("currency_gold"), 950));
+    Save->Inventory.Stash.Insert(DarkerItems::Create(TEXT("currency_gold"), 350));
+    Save->Inventory.Stash.Insert(DarkerItems::Create(TEXT("sigil_hearth"), 3));
+    Save->Inventory.Backpack.Insert(DarkerItems::Create(TEXT("sigil_ward"), 3));
     for (int32 Batch = 0; Batch < 4; ++Batch)
         Save->Inventory.Backpack.Insert(DarkerItems::Create(TEXT("mat_iron_ore"), 20));
     Save->UpdateStatistics();
     FString Error;
-    for (const auto& Recipe : DarkerCrafting::Recipes())
+    TArray<FDarkerRecipe> ForgeOrder(DarkerCrafting::Recipes().GetData(), DarkerCrafting::Recipes().Num());
+    ForgeOrder.StableSort([](const FDarkerRecipe& A, const FDarkerRecipe& B)
+    {
+        const auto SizeA = DarkerItems::Find(A.Product)->GridSize;
+        const auto SizeB = DarkerItems::Find(B.Product)->GridSize;
+        return SizeA.X * SizeA.Y > SizeB.X * SizeB.Y;
+    });
+    for (const auto& Recipe : ForgeOrder)
         if (!TestTrue(*DarkerItems::Name(Recipe.Product), Game->ForgeItem(Recipe.Product, Error)))
             AddError(Error);
     TestEqual(TEXT("Each T3 consumed one specified sigil"), Game->GetInventory().CountOwned(TEXT("sigil_hearth")), 0);
@@ -46,29 +54,36 @@ bool FDarkerForgeTest::RunTest(const FString& Parameters)
         const auto* Forged = Reload->Inventory.Stash.Entries.FindByPredicate(
             [&](const FDarkerGridEntry& Entry) { return Entry.Item.ItemId == Recipe.Product; });
         if (!TestNotNull(TEXT("Forged item survives reload"), Forged)) return false;
-        TestTrue(TEXT("Exact affix survives reload"), Forged->Item.Affixes.Num() == 1
-            && Forged->Item.Affixes[0] == Recipe.Affix && Forged->Item.InscriptionTags.Contains(Recipe.Sigil));
+        TestTrue(TEXT("Exact affix and inscription survive reload"), Forged->Item.InscriptionTags.Contains(Recipe.Sigil)
+            && (Recipe.Affix.Id.IsNone() ? Forged->Item.Affixes.IsEmpty()
+                : Forged->Item.Affixes.Num() == 1 && Forged->Item.Affixes[0] == Recipe.Affix));
         FDarkerInventoryState Equipment;
         Equipment.Equipment.Insert(Forged->Item);
         const auto Bonus = DarkerCrafting::EquipmentBonuses(Equipment);
-        Combat->Initialize(100.f, 100.f, 100.f);
-        Combat->SetPlayerEquipment(100 + Bonus.BonusHealth, Bonus.DamageMultiplier, Bonus.PoiseMultiplier,
-            Bonus.BlockCostMultiplier, true);
+        Combat->Initialize(100.f, 100.f);
+        Combat->SetPlayerEquipment(Bonus, true);
         if (Recipe.Product == TEXT("t3_dwarf_sword"))
-            TestTrue(TEXT("Damage +15%"), FMath::IsNearlyEqual(Combat->ScaleAttackDamage(40.f), 46.f));
+            TestTrue(TEXT("Damage +15%"), FMath::IsNearlyEqual(Combat->MakeAttackHit(0, 0, 1).RawDamage, 51.75f));
         if (Recipe.Product == TEXT("t3_runic_hammer"))
-            TestTrue(TEXT("Poise +20%"), FMath::IsNearlyEqual(Combat->ScalePoiseDamage(50.f), 60.f, KINDA_SMALL_NUMBER));
+            TestTrue(TEXT("Poise +20%"), FMath::IsNearlyEqual(Combat->MakeAttackHit(0, 0, 1).PoiseDamage, 57.6f, KINDA_SMALL_NUMBER));
         if (Recipe.Product == TEXT("t3_plank_shield"))
         {
-            Combat->ReceiveGuardHit(40.f, 0.f);
-            TestEqual(TEXT("Shield cost -25%"), Combat->GetStamina(), 70.f);
+            FCombatHitSpec Hit;
+            Hit.RawDamage = 50.f;
+            Hit.GuardDamage = 40.f;
+            Hit.bShieldContact = true;
+            Combat->SetGuarding(true);
+            const auto Result = Combat->ApplyCombatHit(Hit);
+            TestTrue(TEXT("Shield reduces guard loss by 25% and applies chip"),
+                Result.bBlocked && Result.GuardDamage == 30.f && Combat->GetGuardPoise() == 65.f
+                && FMath::IsNearlyEqual(Combat->GetHP(), 98.f));
         }
         if (Recipe.Product == TEXT("t3_lord_plate"))
             TestEqual(TEXT("Plate adds 30 maximum HP"), Combat->GetMaxHP(), 130.f);
-        Combat->SetPlayerEquipment(100.f, 1.f, 1.f, 1.f, false);
+        Combat->SetPlayerEquipment({}, false);
         TestEqual(TEXT("Unequip restores HP cap"), Combat->GetMaxHP(), 100.f);
-        TestEqual(TEXT("Unequip restores damage"), Combat->ScaleAttackDamage(40.f), 40.f);
-        TestEqual(TEXT("Unequip restores poise damage"), Combat->ScalePoiseDamage(50.f), 50.f);
+        TestEqual(TEXT("Unequip restores damage"), Combat->MakeAttackHit(40, 50, 1).RawDamage, 40.f);
+        TestEqual(TEXT("Unequip restores poise damage"), Combat->MakeAttackHit(40, 50, 1).PoiseDamage, 50.f);
     }
     return true;
 }
@@ -130,7 +145,7 @@ bool FDarkerTrollLeashTest::RunTest(const FString& Parameters)
     World->AddController(Controller);
     if (!TestEqual(TEXT("Boss can resolve the test player"), UGameplayStatics::GetPlayerPawn(World, 0),
         static_cast<APawn*>(Player))) return false;
-    Player->Combat->Initialize(100.f, 100.f, 100.f);
+    Player->Combat->Initialize(100.f, 100.f);
     if (!TestTrue(TEXT("Initialize Boss with its real animations"), Troll->InitializeBoss())) return false;
 
     auto PlaceTrollBeyondLeash = [&]()

@@ -59,6 +59,7 @@ void AVillagePlayerController::ResetAttack()
     Fighter->WeaponTrace->CloseSwing();
     Fighter->Combat->SetBusy(false);
     ActiveAction = nullptr;
+    PendingSkill = NAME_None;
     Strike = NAME_None;
     ComboStep = 0;
     bQueuedSwing = bCounter = bImpactPending = false;
@@ -68,7 +69,8 @@ void AVillagePlayerController::PlayCounter()
 {
     const auto* Profile = Fighter->GetWeaponProfile();
     if (!Profile || !Fighter->HasMainHand()) return;
-    if (auto* Action = Fighter->StartWeaponSwing(Profile->GuardCounter))
+    if (auto* Action = Fighter->StartWeaponSwing(Profile->GuardCounter, 1.f,
+        Fighter->Combat->GetEquipment().CounterDamageMultiplier, true))
     {
         ActiveAction = Action;
         Strike = TEXT("GuardCounter");
@@ -83,7 +85,8 @@ void AVillagePlayerController::PlayCounter()
 void AVillagePlayerController::ReceiveCombatEvent(EWeaponCombatEvent Event)
 {
     if (Event == EWeaponCombatEvent::Block) bRiposteReady = true;
-    if (Event == EWeaponCombatEvent::GuardBroken || Event == EWeaponCombatEvent::Deflected || Event == EWeaponCombatEvent::Death)
+    if (Event == EWeaponCombatEvent::GuardBroken || Event == EWeaponCombatEvent::Deflected
+        || Event == EWeaponCombatEvent::Staggered || Event == EWeaponCombatEvent::Death)
     {
         bGuardActive = bGuardHeld = bRiposteReady = false;
         GuardTransition = nullptr;
@@ -95,7 +98,7 @@ void AVillagePlayerController::UpdateWeaponGuard()
 {
     const auto* Profile = Fighter->GetWeaponProfile();
     if (GuardTransition && !Animation->Montage_IsActive(GuardTransition)) GuardTransition = nullptr;
-    const bool bCanGuard = Profile && (Fighter->HasOffHand() || Profile->bTwoHanded)
+    const bool bCanGuard = Profile && Fighter->HasOffHand() && Fighter->Combat->CanBlock()
         && Fighter->Combat->CanAct() && !ActiveAction && !Fighter->GetCharacterMovement()->IsFalling();
     if (bGuardActive && (!bGuardHeld || !bCanGuard))
     {

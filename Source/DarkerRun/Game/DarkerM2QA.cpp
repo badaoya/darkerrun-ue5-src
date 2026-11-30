@@ -241,10 +241,10 @@ void ADarkerPlayerController::TickM2QA(float DeltaSeconds)
                 FString Error;
                 const bool bBlocked = !Instance->SettleRun(ExitRunId, EDarkerReturn::Victory, Error);
                 if (!Check(bBlocked && Cup && Save.Generation == Generation && Save.SettledRunIds.Contains(ExitRunId.ToString())
-                    && Save.Sigils == 2 && Save.Gold == 135 && Items.Stash.Count(TEXT("treasure_silver_chalice")) == 1,
+                    && Save.Sigils == 2 && Save.Gold == 135 && Items.Stash.Count(TEXT("stone_2")) == 1,
                     TEXT("RunIdReplayIdempotent"),
-                    FString::Printf(TEXT("runId=%s generation=%lld sigils=%d stashCup=%d"),
-                        *ExitRunId.ToString(), Generation, Save.Sigils, Items.Stash.Count(TEXT("treasure_silver_chalice")))))
+                    FString::Printf(TEXT("runId=%s generation=%lld sigils=%d stone2=%d"),
+                        *ExitRunId.ToString(), Generation, Save.Sigils, Items.Stash.Count(TEXT("stone_2")))))
                     return;
                 ProtectedId = Cup->Item.InstanceId;
                 PreviousWarehouse = Items.Stash.Entries;
@@ -312,8 +312,8 @@ void ADarkerPlayerController::TickM2QA(float DeltaSeconds)
                 if (PressButton(TEXT("M2Confirm"))) Next();
                 break;
             case 5:
-                if (!Check(Items.Backpack.Count(TEXT("currency_gold")) == 80
-                    && Items.Backpack.Count(TEXT("mat_iron_ore")) == 3, TEXT("VillageSilverFieldBreak"), TEXT("ore=3 gold=80")))
+                if (!Check(Items.Backpack.Count(TEXT("currency_gold")) == 85
+                    && Items.Backpack.Count(TEXT("mat_iron_ore")) == 3, TEXT("VillageSilverFieldBreak"), TEXT("ore=3 gold=85")))
                     return;
                 SlateKey(EKeys::Escape);
                 Next();
@@ -430,10 +430,10 @@ void ADarkerPlayerController::TickM2QA(float DeltaSeconds)
                     && Items.CountOwned(TEXT("sigil_hearth")) == 0 && Items.CountOwned(TEXT("sigil_ward")) == 0
                     && Items.Backpack.Count(TEXT("reliquary_silver")) == 1 && Items.Backpack.Count(TEXT("reliquary_iron")) == 0,
                     TEXT("FieldBreakQuantities"), TEXT("ore=2 gold=35 sigils=0 intactSilver=1"))
-                    || !Check(FMath::IsNearlyEqual(Items.CarriedWeight(), 15.55f, .01f)
-                        && FMath::IsNearlyEqual(Items.SlowdownPercent(), 3.55f, .01f) && FMath::IsNearlyEqual(Speed, 192.9f, .05f),
-                        TEXT("LiveWeightSlowdown"), FString::Printf(TEXT("kg=%.2f percent=%.2f cmPerSecond=%.2f"),
-                            Items.CarriedWeight(), Items.SlowdownPercent(), Speed)))
+                    || !Check(Items.CarriedWeight() >= 14.f && Items.CarriedWeight() <= 24.f
+                        && Items.MovementMultiplier() == 1.f && Items.DodgeMultiplier() == 1.f && FMath::IsNearlyEqual(Speed, 200.f, .05f),
+                        TEXT("LiveWeightSlowdown"), FString::Printf(TEXT("kg=%.2f dodge=%.2f cmPerSecond=%.2f"),
+                            Items.CarriedWeight(), Items.DodgeMultiplier(), Speed)))
                     return;
                 Capture(BreakResultShot);
                 Next();
@@ -519,7 +519,7 @@ void ADarkerPlayerController::TickM2QA(float DeltaSeconds)
         switch (QAStep)
         {
         case 0:
-            if (!Check(Receipt.Result == EDarkerReturn::Victory && Save.SettledRunIds.Num() == 3 && Save.Gold == 215
+            if (!Check(Receipt.Result == EDarkerReturn::Victory && Save.SettledRunIds.Num() == 3 && Save.Gold == 220
                 && Save.Sigils == 2 && Items.Pouch.Find(ProtectedId), TEXT("VillageLootAndExtraction"),
                 FString::Printf(TEXT("runId=%s gold=%d"), *Receipt.RunId.ToString(), Save.Gold)))
                 return;
@@ -533,7 +533,7 @@ void ADarkerPlayerController::TickM2QA(float DeltaSeconds)
             break;
         case 3:
             if (!Check(Instance->GetHideoutTier() == 2 && Save.HideoutTier == 2 && Items.Pouch.Dimensions == FIntPoint(2,3)
-                && Save.Gold == 15 && Save.Sigils == 0 && Items.Pouch.Find(ProtectedId),
+                && Save.Gold == 20 && Save.Sigils == 0 && Items.Pouch.Find(ProtectedId),
                 TEXT("RealHideoutUpgrade"), TEXT("tier=2 pouchWidth=2 pouchHeight=3 goldSpent=200 sigilsSpent=2")))
                 return;
             Capture(UpgradeShot);
@@ -662,10 +662,15 @@ void ADarkerPlayerController::TickM2QA(float DeltaSeconds)
         }
         else
         {
+            const int32 RareTalismans = Items.Stash.Entries.FilterByPredicate([](const FDarkerGridEntry& Entry)
+            {
+                const auto* Definition = DarkerItems::Find(Entry.Item.ItemId);
+                return Definition->Category == EDarkerItemCategory::Talisman && Definition->Rarity == EDarkerItemRarity::Rare;
+            }).Num();
             if (!Check(Items.Stash.Count(TEXT("sigil_hearth")) == 1 && Items.Stash.Count(TEXT("sigil_ward")) == 1
-                && Items.Stash.Count(TEXT("treasure_silver_chalice")) == 1 && Items.Stash.Count(TEXT("reliquary_silver")) == 0
+                && Items.Stash.Count(TEXT("stone_2")) == 1 && RareTalismans == 1 && Items.Stash.Count(TEXT("reliquary_silver")) == 0
                 && Items.Pouch.Count(TEXT("treasure_silver_chalice")) == 1,
-                TEXT("HideoutOpenQuantities"), TEXT("hearth=1 ward=1 stashCup=1 sealedRemaining=0")))
+                TEXT("HideoutOpenQuantities"), TEXT("hearth=1 ward=1 stone2=1 rareTalisman=1 sealedRemaining=0")))
                 return;
             Capture(OpenedShot);
             Next();

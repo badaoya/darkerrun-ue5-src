@@ -1,4 +1,4 @@
-#include "WeaponAnimProfile.h"
+﻿#include "WeaponAnimProfile.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -40,12 +40,13 @@ FWeaponAttack Attack(UAnimSequence* Clip, float Start, float End, USoundBase* So
 
 UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
 {
-    const bool bHammer = Id == TEXT("t3_runic_hammer");
-    const bool bAxe = Id == TEXT("t2_battle_axe") || bHammer;
-    const bool bSpear = Id == TEXT("t2_steel_spear");
+    const bool bHammer = Id == TEXT("t3_runic_hammer") || Id == TEXT("boss_troll_club");
+    const bool bAxe = Id == TEXT("t2_battle_axe") || Id == TEXT("boss_tomb_greatsword") || bHammer;
+    const bool bSpear = Id == TEXT("t2_steel_spear") || Id == TEXT("t3_frost_halberd") || Id == TEXT("boss_blood_scythe");
     const bool bSword = Id == TEXT("t1_iron_sword") || Id == TEXT("t2_engraved_sword") || Id == TEXT("t3_dwarf_sword");
+    const bool bShortBlade = Id == TEXT("t1_bandit_dagger") || Id == TEXT("t2_blood_curved") || Id == TEXT("boss_ghost_blade");
     const bool bHandAxe = Id == TEXT("t1_hand_axe");
-    if (!bAxe && !bSpear && !bSword && !bHandAxe)
+    if (!bAxe && !bSpear && !bSword && !bHandAxe && !bShortBlade)
         return nullptr;
     auto* Profile = NewObject<UWeaponAnimProfile>(Outer);
     Profile->ItemId = Id;
@@ -77,8 +78,6 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
         Profile->Unequip = Motion(TEXT("AS_BattleAxe_Stand_Unequip"), Family);
         Profile->Damage = 44.f;
         Profile->PoiseDamage = 63.f;
-        Profile->StaminaCost = 22.f;
-        Profile->GuardCostMultiplier = 1.25f;
         Profile->BlockSound = LoadDuelSound(TEXT("two_block1"));
         if (bHammer)
         {
@@ -118,8 +117,6 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
         Profile->Unequip = Motion(TEXT("AS_Spear_Stand_Unequip"), Family);
         Profile->Damage = 39.f;
         Profile->PoiseDamage = 36.f;
-        Profile->StaminaCost = 17.f;
-        Profile->GuardCostMultiplier = 1.2f;
         Profile->BlockSound = LoadDuelSound(TEXT("two_block1"));
     }
     else
@@ -166,6 +163,11 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
             Profile->BladeBaseLocal = FVector(-5, 0, 27);
             Profile->BladeTipLocal = FVector(-14, 0, 46);
             Profile->PoiseDamage = 36.f;
+        }
+        if (Id == TEXT("t1_bandit_dagger"))
+        {
+            Profile->Grip.SetScale3D(FVector(.49));
+            Profile->AttackSpeed = 1.22f;
         }
     }
     return Profile;

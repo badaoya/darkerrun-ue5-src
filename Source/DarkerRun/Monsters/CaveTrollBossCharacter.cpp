@@ -84,7 +84,7 @@ bool ACaveTrollBossCharacter::InitializeBoss()
     MountWeapon(nullptr, false);
     ConfigureCombatBody(TEXT("Bip001-Spine"), FVector(69, 65, 102), FVector(0, 0, 22));
     EnableCombatTarget();
-    Combat->Initialize(450.f, 100.f, 240.f);
+    Combat->Initialize(450.f, 240.f);
     Combat->MarkHostileNPC();
     Combat->OnCombatEvent.AddUObject(this, &ACaveTrollBossCharacter::OnBossCombatEvent);
     GetCharacterMovement()->MaxWalkSpeed = 140.f;
@@ -139,6 +139,8 @@ void ACaveTrollBossCharacter::StartAction(EAction Next)
         Reward.Location = Ground(*this, GetActorLocation(), GetActorLocation().Z - CapsuleHalfHeight);
         Reward.Contents.Insert(DarkerItems::Create(TEXT("reliquary_silver")));
         Reward.Contents.Insert(DarkerItems::Create(TEXT("treasure_troll_trophy")));
+        Reward.Contents.Insert(DarkerItems::Create(TEXT("rem_cave_troll")));
+        Reward.Contents.Insert(DarkerItems::Create(TEXT("whetblade_somber")));
         SaveRewards(0.f);
         UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll defeated at %s"), *Reward.Location.ToString());
     }
@@ -154,9 +156,12 @@ void ACaveTrollBossCharacter::OnBossCombatEvent(EWeaponCombatEvent Event)
         RemainingSlams = 0;
         StartAction(EAction::Roar);
     }
-    else if (Action == EAction::Pursuit &&
-        (Event == EWeaponCombatEvent::ReceivedHit || Event == EWeaponCombatEvent::GuardBroken))
+    else if (Event == EWeaponCombatEvent::Staggered || Event == EWeaponCombatEvent::GuardBroken
+        || (Action == EAction::Pursuit && Event == EWeaponCombatEvent::ReceivedHit))
+    {
+        SetWarning(false);
         StartAction(EAction::Hit);
+    }
 }
 
 void ACaveTrollBossCharacter::SetWarning(bool bShow)
@@ -193,17 +198,27 @@ void ACaveTrollBossCharacter::Strike(ADarkSwordCharacter& Player)
         return;
     }
 
-    const FVector From = (GetActorLocation() - Position).GetSafeNormal2D();
-    if (Player.Combat->IsGuarding() && FVector::DotProduct(Player.GetActorForwardVector(), From) >= .35)
+    FCombatHitSpec Spec;
+    Spec.RawDamage = bSlam ? 38.f : 25.f;
+    Spec.PoiseDamage = bSlam ? 44.f : 26.f;
+    Spec.GuardDamage = bSlam ? 60.f : 34.f;
+    Spec.bShieldContact = true;
+    Spec.SourceLocation = GetActorLocation();
+    const auto Result = Player.Combat->ApplyCombatHit(Spec);
+    if (Result.bEvaded)
+    {
+        if (bSlam) ++EvadedSlams;
+        UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll attack evaded by dodge"));
+    }
+    else if (Result.bBlocked)
     {
         if (bSlam) ++BlockedSlams;
-        Player.Combat->ReceiveGuardHit(bSlam ? 60.f : 34.f, bSlam ? 52.f : 34.f);
-        UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll attack blocked stamina=%.1f"), Player.Combat->GetStamina());
+        UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll attack blocked chip=%.1f guard=%.1f"),
+            Result.Damage, Player.Combat->GetGuardPoise());
     }
     else
     {
         if (bSlam) ++LandedSlams;
-        Player.Combat->ReceiveBodyHit(bSlam ? 38.f : 25.f, bSlam ? 44.f : 26.f);
         UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll attack landed HP=%.1f"), Player.Combat->GetHP());
     }
 }

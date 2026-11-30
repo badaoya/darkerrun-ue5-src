@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CombatHit.h"
 #include "UObject/SoftObjectPtr.h"
 #include "DarkerItemTypes.generated.h"
 
@@ -9,14 +10,18 @@ class UTexture2D;
 UENUM()
 enum class EDarkerItemCategory : uint8
 {
-    Weapon, Shield, Armor, Reliquary, Sigil, Material, Currency, Consumable, Treasure
+    Weapon, Shield, OffHandTool, Head, Chest, Hands, Legs, Talisman,
+    Reliquary, Sigil, Stone, Whetblade, Remembrance, Material, Currency, Consumable, Treasure
 };
 
 UENUM()
-enum class EDarkerItemRarity : uint8 { Common, Uncommon, Rare, Epic };
+enum class EDarkerItemRarity : uint8 { Common, Uncommon, Rare, Epic, Legendary };
 
 UENUM()
-enum class EDarkerEquipSlot : uint8 { None, MainHand, OffHand, Armor };
+enum class EDarkerEquipSlot : uint8 { None, MainHand, OffHand, Head, Chest, Hands, Legs, Talisman1, Talisman2 };
+
+UENUM()
+enum class EDarkerInfusion : uint8 { Standard, Heavy, Keen, Blood, Frost };
 
 USTRUCT()
 struct FDarkerItemYield
@@ -40,6 +45,22 @@ struct FDarkerItemDefinition
     UPROPERTY() EDarkerItemRarity Rarity = EDarkerItemRarity::Common;
     UPROPERTY() EDarkerEquipSlot EquipSlot = EDarkerEquipSlot::None;
     UPROPERTY() bool bTwoHanded = false;
+    UPROPERTY() float BaseDamage = 0.f;
+    UPROPERTY() float BasePoiseDamage = 0.f;
+    UPROPERTY() float BlockMitigationPct = 0.f;
+    UPROPERTY() float GuardPoise = 0.f;
+    UPROPERTY() float ArmorDefense = 0.f;
+    UPROPERTY() float ArmorPoise = 0.f;
+    UPROPERTY() int32 BonusMaxHP = 0;
+    UPROPERTY() FName SkillId;
+    UPROPERTY() FString SkillName;
+    UPROPERTY() float SkillCooldown = 0.f;
+    UPROPERTY() ECombatStatus InnateStatus = ECombatStatus::None;
+    UPROPERTY() float InnateStatusBuildup = 0.f;
+    UPROPERTY() bool bCanInfuse = false;
+    UPROPERTY() bool bCanBlock = false;
+    UPROPERTY() bool bBossWeapon = false;
+    UPROPERTY() FName UnlocksWeaponId;
     UPROPERTY() int32 Value = 0;
     UPROPERTY() TSoftObjectPtr<UTexture2D> Icon;
     UPROPERTY() TArray<FDarkerItemYield> FieldBreakOutputs;
@@ -72,6 +93,8 @@ struct FDarkerItemInstance
     UPROPERTY(SaveGame) int32 ReliquarySeed = 0;
     UPROPERTY(SaveGame) int32 ReliquaryTier = 0;
     UPROPERTY(SaveGame) int32 TableVersion = 1;
+    UPROPERTY(SaveGame) int32 UpgradeLevel = 0;
+    UPROPERTY(SaveGame) EDarkerInfusion Infusion = EDarkerInfusion::Standard;
 
     bool CanStackWith(const FDarkerItemInstance& Other) const;
 };

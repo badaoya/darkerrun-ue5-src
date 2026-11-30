@@ -10,7 +10,8 @@
 
 void AVillagePlayerController::Swing()
 {
-    if (!Animation || !Fighter || !Fighter->HasMainHand() || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling()) return;
+    if (!CanStartCombatInput() || !Animation || !Fighter || !Fighter->HasMainHand()
+        || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling()) return;
     if (UsesModernCombat())
     {
         if (!Fighter->Combat->CanAct()) return;

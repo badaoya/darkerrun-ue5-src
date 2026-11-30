@@ -29,10 +29,11 @@ public:
     UPROPERTY(EditAnywhere, Category="Combat") TObjectPtr<UWeaponAnimProfile> Weapon;
     UPROPERTY(EditAnywhere, Category="Combat") bool bShield = false;
     UPROPERTY(EditAnywhere, Category="Combat") float HP = 100.f;
-    UPROPERTY(EditAnywhere, Category="Combat") float Stamina = 100.f;
     UPROPERTY(EditAnywhere, Category="Combat") float Poise = 100.f;
     UPROPERTY(EditAnywhere, Category="Combat") float AttackSpeed = 1.f;
     UPROPERTY(EditAnywhere, Category="Combat") float DamageMultiplier = 1.f;
+    UPROPERTY(EditAnywhere, Category="Combat") ECombatStatus InnateStatus = ECombatStatus::None;
+    UPROPERTY(EditAnywhere, Category="Combat") float StatusBuildup = 0.f;
     UPROPERTY(EditAnywhere, Category="Combat") float DeflectedSeconds = 1.f;
     UPROPERTY(EditAnywhere, Category="Combat") TArray<int32> AttackOrder;
     UPROPERTY(EditAnywhere, Category="AI") float Speed = 160.f;

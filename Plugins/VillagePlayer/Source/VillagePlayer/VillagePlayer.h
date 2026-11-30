@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
+#include "CombatHit.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
@@ -46,7 +47,8 @@ public:
     void MountShield(FName ItemId);
     UAnimMontage* PlayWeaponAction(UAnimSequence* Clip, float Rate = 1.f, float BlendIn = .16f, float BlendOut = .20f,
         UAnimSequence* OffhandClip = nullptr);
-    UAnimMontage* StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale = 1.f, float DamageScale = 1.f);
+    UAnimMontage* StartWeaponSwing(const FWeaponAttack& Attack, float SpeedScale = 1.f,
+        float DamageScale = 1.f, bool bFinisher = false);
     void SetWeaponGuard(bool bActive);
     void EnableCombatTarget();
     void SetDeathPose();
@@ -83,16 +85,25 @@ public:
     bool ShouldShowHints() const { return bHints; }
     bool IsThirdPersonView() const { return bThirdPerson; }
     void ApplyLoadout(FName MainHandItemId, FName OffHandItemId);
+    bool TryUseInnateSkill();
+    bool TriggerDodge(FVector Direction = FVector::ZeroVector);
+    double GetSkillCooldownRemaining(FName SkillId) const;
 protected:
     virtual void UseDeparture();
     virtual void QuitPractice();
     void LowerShield();
     virtual bool UsesModernCombat() const { return false; }
+    virtual bool CanStartCombatInput() const { return true; }
 private:
     void UpdateWeaponGuard();
     void ResetAttack();
     void PlayCounter();
     void ReceiveCombatEvent(EWeaponCombatEvent Event);
+    void UseSkillKey();
+    void DodgeKey();
+    void UpdateSkillAndDodge(float Delta);
+    void BeginDodgeMovement(FVector Direction, float Distance);
+    void ResolveSkillStrike(FName SkillId);
     const FWeaponAttack* GetAttack() const;
     UPROPERTY() TObjectPtr<ADarkSwordCharacter> Fighter;
     UPROPERTY() TObjectPtr<USwordAnimation> Animation;
@@ -110,6 +121,12 @@ private:
     UPROPERTY() TMap<FName, TObjectPtr<UWeaponAnimProfile>> WeaponProfiles;
     UPROPERTY() TObjectPtr<UAnimMontage> GuardTransition;
     FName AppliedMainHand = NAME_None, AppliedOffHand = NAME_None;
+    TMap<FName, double> SkillReadyAt;
+    FName PendingSkill;
+    int32 SkillStrikes = 0;
+    float NextSkillHit = 0.f;
+    FVector DodgeVelocity = FVector::ZeroVector;
+    float DodgeRemaining = 0.f;
     bool bLoadoutApplied = false, bRiposteReady = false, bCounter = false;
     bool bGuardHeld=false, bGuardActive=false, bImpactPending=false, bTravelRequested=false;
     void UpdateExpedition();

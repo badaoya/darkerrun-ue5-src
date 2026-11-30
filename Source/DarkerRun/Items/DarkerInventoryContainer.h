@@ -32,6 +32,11 @@ struct FDarkerInventoryContainer
 
     const FDarkerGridEntry* Find(const FGuid& Id) const;
     const FDarkerGridEntry* At(FIntPoint Cell) const;
+    const FDarkerGridEntry* AtSlot(EDarkerEquipSlot Slot) const { return At(SlotToCell(Slot)); }
+    static FIntPoint SlotToCell(EDarkerEquipSlot Slot);
+    static EDarkerEquipSlot CellToSlot(int32 Cell);
+    bool CanEquipInSlot(const FDarkerItemDefinition& Item, EDarkerEquipSlot Slot) const;
+    bool IsOffHandLocked() const;
     bool CanPlace(const FDarkerGridEntry& Entry) const;
     bool Insert(const FDarkerItemInstance& Item, bool bPreferRotated = false);
     int32 Count(FName Id) const;
@@ -54,7 +59,7 @@ struct FDarkerInventoryState
     UPROPERTY(SaveGame) FDarkerInventoryContainer Backpack = FDarkerInventoryContainer(FIntPoint(6, 5));
     UPROPERTY(SaveGame) FDarkerInventoryContainer Pouch = FDarkerInventoryContainer(FIntPoint(2, 2));
     UPROPERTY(SaveGame) FDarkerInventoryContainer Stash = FDarkerInventoryContainer(FIntPoint(10, 10));
-    UPROPERTY(SaveGame) FDarkerInventoryContainer Equipment = FDarkerInventoryContainer(FIntPoint(3, 1), true);
+    UPROPERTY(SaveGame) FDarkerInventoryContainer Equipment = FDarkerInventoryContainer(FIntPoint(8, 1), true);
     UPROPERTY(SaveGame) FDarkerInventoryContainer Loot = FDarkerInventoryContainer(FIntPoint(6, 4));
     UPROPERTY(SaveGame) TMap<FName, FDarkerCorpseLoot> Corpses;
     FName SelectedCorpse;
@@ -68,7 +73,9 @@ struct FDarkerInventoryState
     bool HasMainHand() const;
     bool HasOffHand() const;
     float CarriedWeight() const;
-    float SlowdownPercent() const;
+    float MovementMultiplier() const;
+    float DodgeMultiplier() const;
+    bool HasEquippedTalisman(FName Id) const;
     int32 CountOwned(FName Id) const;
     int32 ConsumeOwned(FName Id, int32 Count);
     bool AddStarter(FString& Error);

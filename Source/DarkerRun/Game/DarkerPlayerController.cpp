@@ -63,6 +63,7 @@ void ADarkerPlayerController::SetupInputComponent()
 
 void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
 {
+    RefreshCombatEquipment();
     Super::PlayerTick(DeltaSeconds);
     auto* Instance = GetGameInstance<UDarkerGameInstance>();
     if (!Instance || !IsLocalController())
@@ -73,17 +74,11 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
         const auto& Inventory = Instance->GetInventory();
         if (!Instance->IsLegacyQA())
         {
-            const auto* Main = Inventory.Equipment.At({0,0});
-            const auto* Off = Inventory.Equipment.At({1,0});
-            if (UsesModernCombat())
-            {
-                ApplyLoadout(Main ? Main->Item.ItemId : NAME_None, Off ? Off->Item.ItemId : NAME_None);
-                const auto Bonuses = DarkerCrafting::EquipmentBonuses(Inventory);
-                PawnCharacter->Combat->SetPlayerEquipment(100 + Bonuses.BonusHealth, Bonuses.DamageMultiplier,
-                    Bonuses.PoiseMultiplier, Bonuses.BlockCostMultiplier, Instance->GetCurrentMap() == EDarkerMap::Hideout);
-            }
-            else PawnCharacter->SetEquippedHands(Main != nullptr, Off != nullptr);
-            const float Factor = 1.f - Inventory.SlowdownPercent() / 100.f;
+            const auto* Main = Inventory.Equipment.AtSlot(EDarkerEquipSlot::MainHand);
+            const auto* Off = Inventory.Equipment.AtSlot(EDarkerEquipSlot::OffHand);
+            if (!UsesModernCombat())
+                PawnCharacter->SetEquippedHands(Main != nullptr, Off != nullptr && !Inventory.Equipment.IsOffHandLocked());
+            const float Factor = Inventory.MovementMultiplier();
             auto* Movement = PawnCharacter->GetCharacterMovement();
             const auto* Defaults = PawnCharacter->GetClass()->GetDefaultObject<ADarkSwordCharacter>()->GetCharacterMovement();
             Movement->MaxWalkSpeed = Defaults->MaxWalkSpeed * Factor;
@@ -234,6 +229,7 @@ void ADarkerPlayerController::ClosePanel()
     SetIgnoreMoveInput(false);
     SetIgnoreLookInput(false);
     SetInputMode(FInputModeGameOnly());
+    RefreshCombatEquipment();
 }
 
 void ADarkerPlayerController::QuitPractice()
@@ -303,10 +299,26 @@ const UCombatAttributeComponent* ADarkerPlayerController::GetCombatAttributes() 
     return UsesModernCombat() && CombatPawn ? CombatPawn->Combat.Get() : nullptr;
 }
 
-float ADarkerPlayerController::GetStaminaFraction() const
+void ADarkerPlayerController::RefreshCombatEquipment()
 {
-    const auto* Attributes = GetCombatAttributes();
-    return Attributes ? Attributes->GetStamina() / Attributes->GetMaxStamina() : 1.f;
+    const auto* Instance = GetGameInstance<UDarkerGameInstance>();
+    auto* CombatPawn = Cast<ADarkSwordCharacter>(GetPawn());
+    if (!IsLocalController() || !Instance || !CombatPawn || !UsesModernCombat() || Instance->IsLegacyQA())
+        return;
+    const auto& Inventory = Instance->GetInventory();
+    const float CarriedWeight = Inventory.CarriedWeight();
+    if (CombatLoadoutPawn == CombatPawn && EquipmentRevision == Inventory.Equipment.Version && LastCarriedWeight == CarriedWeight)
+        return;
+
+    const auto* Main = Inventory.Equipment.AtSlot(EDarkerEquipSlot::MainHand);
+    const auto* Off = Inventory.Equipment.AtSlot(EDarkerEquipSlot::OffHand);
+    ApplyLoadout(Main ? Main->Item.ItemId : NAME_None,
+        Off && !Inventory.Equipment.IsOffHandLocked() ? Off->Item.ItemId : NAME_None);
+    CombatPawn->Combat->SetPlayerEquipment(DarkerCrafting::EquipmentBonuses(Inventory),
+        Instance->GetCurrentMap() == EDarkerMap::Hideout);
+    CombatLoadoutPawn = CombatPawn;
+    EquipmentRevision = Inventory.Equipment.Version;
+    LastCarriedWeight = CarriedWeight;
 }
 
 void ADarkerPlayerController::ShowStatus(const FString& Message)
@@ -330,6 +342,45 @@ bool ADarkerPlayerController::UseBandage(EDarkerContainer From, FGuid Id, FStrin
     return true;
 }
 
+bool ADarkerPlayerController::UseConsumable(EDarkerContainer From, FGuid Id, FString& Error)
+{
+    auto* Instance = GetGameInstance<UDarkerGameInstance>();
+    const auto* Entry = Instance->GetInventory().Get(From).Find(Id);
+    const FName Item = Entry ? Entry->Item.ItemId : NAME_None;
+    if (Item == TEXT("cons_bandage"))
+        return UseBandage(From, Id, Error);
+    if (!GetCombatAttributes())
+    {
+        Error = TEXT("当前无法使用这件补给。");
+        return false;
+    }
+    auto* Combat = CastChecked<ADarkSwordCharacter>(GetPawn())->Combat.Get();
+    if (Item.ToString().StartsWith(TEXT("cons_grease_")) && Combat->GetEquipment().SkillId.IsNone())
+    {
+        Error = TEXT("需要装备主手武器才能涂油。");
+        return false;
+    }
+    if (!Instance->ConsumeSupply(From, Id, GetPlayerHealth(), Error))
+        return false;
+    if (Item == TEXT("cons_crimson_flask"))
+        Combat->RestoreLivingHealth(Instance->GetProgress().ActiveRun.Health);
+    else if (Item == TEXT("cons_blood_salve"))
+        Combat->StartHealing(90.f, 15.f);
+    else if (Item == TEXT("cons_bolus_bleed"))
+        Combat->CureStatus(ECombatStatus::Bleed);
+    else if (Item == TEXT("cons_bolus_frost"))
+        Combat->CureStatus(ECombatStatus::Frostbite);
+    else if (Item == TEXT("cons_bolus_rot"))
+        Combat->CureStatus(ECombatStatus::ScarletRot);
+    else if (Item == TEXT("cons_grease_blood"))
+        Combat->CoatWeapon(ECombatStatus::Bleed, 35.f, false);
+    else if (Item == TEXT("cons_grease_frost"))
+        Combat->CoatWeapon(ECombatStatus::Frostbite, 35.f, false);
+    else if (Item == TEXT("cons_grease_fire"))
+        Combat->CoatWeapon(ECombatStatus::None, 0.f, true);
+    return true;
+}
+
 void ADarkerPlayerController::UseShortcutBandage()
 {
     const auto& Inventory = GetGameInstance<UDarkerGameInstance>()->GetInventory();
@@ -337,14 +388,14 @@ void ADarkerPlayerController::UseShortcutBandage()
     {
         for (const auto& Entry : Inventory.Get(From).Entries)
         {
-            if (Entry.Item.ItemId != FName(TEXT("cons_bandage")))
+            if (Entry.Item.ItemId != TEXT("cons_bandage") && Entry.Item.ItemId != TEXT("cons_crimson_flask"))
                 continue;
             FString Error;
-            ShowStatus(UseBandage(From, Entry.Item.InstanceId, Error) ? TEXT("已使用绷带，恢复生命。") : Error);
+            ShowStatus(UseConsumable(From, Entry.Item.InstanceId, Error) ? TEXT("已使用补给，恢复生命。") : Error);
             return;
         }
     }
-    ShowStatus(TEXT("随身没有绷带。"));
+    ShowStatus(TEXT("随身没有治疗补给。"));
 }
 
 bool ADarkerPlayerController::UpgradeHideout(FString& Error)
