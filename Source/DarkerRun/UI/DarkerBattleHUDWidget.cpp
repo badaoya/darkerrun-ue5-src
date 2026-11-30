@@ -1,5 +1,5 @@
 #include "UI/DarkerBattleHUDWidget.h"
-#include "Monsters/CaveTrollBossCharacter.h"
+#include "Monsters/MonsterCharacter.h"
 #include "CombatAttributeComponent.h"
 #include "Game/DarkerGameMode.h"
 #include "Monsters/MonsterCharacter.h"
@@ -171,8 +171,8 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
 
     const auto* Pawn = Controller.GetPawn();
     const auto* Mode = Pawn ? GetWorld()->GetAuthGameMode<ADarkerGameMode>() : nullptr;
-    const auto* Monster = Attributes && Pawn && Mode ? Mode->FindEnemy(*Pawn) : nullptr;
-    const auto* Boss = Cast<ACaveTrollBossCharacter>(Monster);
+    const auto* Boss = Attributes && Attributes->GetHP() > 0.f && Pawn && Mode ? Mode->FindEngagedBoss(*Pawn) : nullptr;
+    const auto* Monster = Boss ? Boss : (Attributes && Pawn && Mode ? Mode->FindEnemy(*Pawn) : nullptr);
     const bool bEnemyVisible = Monster || (Duel && Duel->IsEnemyAlive() && Duel->GetPhase() != EDuelPhase::Lost);
     EnemyPanel->SetVisibility(bEnemyVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
     if (Monster)
@@ -180,7 +180,7 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
         if (Boss)
         {
             EnemyBarSize->SetWidthOverride(480.f);
-            EnemyName->SetText(FText::FromString(TEXT("洞 穴 巨 魔")));
+            EnemyName->SetText(Boss->GetDefinition()->DisplayName);
             const FText Hint = Boss->CombatHint();
             const FString Phase = Boss->IsPhaseTwo() ? TEXT("二阶段  ·  狂暴") : TEXT("一阶段");
             EnemySubtitle->SetText(FText::FromString(Hint.IsEmpty() ? Phase : Phase + TEXT("  ·  ") + Hint.ToString()));

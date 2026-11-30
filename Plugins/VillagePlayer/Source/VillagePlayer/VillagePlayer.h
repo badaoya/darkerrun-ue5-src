@@ -84,7 +84,7 @@ public:
     bool IsSwinging() const { return bImpactPending || (ActiveAction && !Strike.IsNone()); }
     bool ShouldShowHints() const { return bHints; }
     bool IsThirdPersonView() const { return bThirdPerson; }
-    void ApplyLoadout(FName MainHandItemId, FName OffHandItemId);
+    void ApplyLoadout(FName MainHandItemId, FName OffHandItemId, FName InfusionAppearance = NAME_None);
     bool TryUseInnateSkill();
     bool TriggerDodge(FVector Direction = FVector::ZeroVector);
     double GetSkillCooldownRemaining(FName SkillId) const;
@@ -121,6 +121,7 @@ private:
     UPROPERTY() TMap<FName, TObjectPtr<UWeaponAnimProfile>> WeaponProfiles;
     UPROPERTY() TObjectPtr<UAnimMontage> GuardTransition;
     FName AppliedMainHand = NAME_None, AppliedOffHand = NAME_None;
+    FName AppliedInfusionAppearance = NAME_None;
     TMap<FName, double> SkillReadyAt;
     FName PendingSkill;
     int32 SkillStrikes = 0;

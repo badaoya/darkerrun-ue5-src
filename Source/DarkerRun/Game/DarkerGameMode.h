@@ -18,6 +18,7 @@ public:
     bool PlaceCorpse(FName SpawnId, const FDarkerCorpseLoot& LootData);
     class ALootContainerActor* FindLoot(const APawn& Pawn) const;
     class AMonsterCharacter* FindEnemy(const APawn& Pawn) const;
+    class AMonsterCharacter* FindEngagedBoss(const APawn& Pawn) const;
     class AMonsterCharacter* GetMonster(FName Id) const { return Monsters.FindRef(Id); }
     bool HasCorpseBox(FName Id) const { return CorpseActors.Contains(Id); }
     class ALootContainerActor* GetLoot() const { return Loot; }
@@ -32,6 +33,9 @@ private:
     UPROPERTY() TMap<FName, TObjectPtr<class AMonsterCharacter>> Monsters;
     UPROPERTY() TMap<FName, TObjectPtr<class ALootContainerActor>> CorpseActors;
     bool bPlacedMonsters = false;
+    bool bSetEncounterAnchor = false;
+    FVector EncounterAnchor = FVector::ZeroVector;
+    FVector EncounterForward = FVector::ForwardVector;
     float NextCorpseRetry = 0.f;
     float NextPlacementAttempt = 0.f;
     bool bReportedPlacementDelay = false;

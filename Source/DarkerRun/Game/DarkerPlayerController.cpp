@@ -40,6 +40,14 @@ void ADarkerPlayerController::BeginPlay()
         FApp::SetFixedDeltaTime(1. / 60.);
         FApp::SetUseFixedTimeStep(true);
     }
+    else if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM7QA")))
+    {
+        FParse::Value(FCommandLine::Get(), TEXT("M7Output="), M7Output);
+        FParse::Value(FCommandLine::Get(), TEXT("M7Scenario="), M7Scenario);
+        bM7Resume = FParse::Param(FCommandLine::Get(), TEXT("M7Resume"));
+        FApp::SetFixedDeltaTime(1. / 60.);
+        FApp::SetUseFixedTimeStep(true);
+    }
 #endif
     if (const auto* Instance = GetGameInstance<UDarkerGameInstance>(); Instance && Instance->IsExpedition())
         RunTickHandle = FWorldDelegates::OnWorldPostActorTick.AddUObject(this, &ADarkerPlayerController::UpdateRunAfterActors);
@@ -102,6 +110,7 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
         TickM2QA(DeltaSeconds);
     if (!M3Output.IsEmpty()) TickM3QA(DeltaSeconds);
     if (!M4Output.IsEmpty()) TickM4QA(DeltaSeconds);
+    if (!M7Output.IsEmpty()) TickM7QA(DeltaSeconds);
 #endif
 }
 
@@ -312,8 +321,20 @@ void ADarkerPlayerController::RefreshCombatEquipment()
 
     const auto* Main = Inventory.Equipment.AtSlot(EDarkerEquipSlot::MainHand);
     const auto* Off = Inventory.Equipment.AtSlot(EDarkerEquipSlot::OffHand);
+    FName InfusionAppearance;
+    if (Main)
+    {
+        switch (Main->Item.Infusion)
+        {
+        case EDarkerInfusion::Heavy: InfusionAppearance = TEXT("Heavy"); break;
+        case EDarkerInfusion::Keen: InfusionAppearance = TEXT("Keen"); break;
+        case EDarkerInfusion::Blood: InfusionAppearance = TEXT("Blood"); break;
+        case EDarkerInfusion::Frost: InfusionAppearance = TEXT("Frost"); break;
+        default: break;
+        }
+    }
     ApplyLoadout(Main ? Main->Item.ItemId : NAME_None,
-        Off && !Inventory.Equipment.IsOffHandLocked() ? Off->Item.ItemId : NAME_None);
+        Off && !Inventory.Equipment.IsOffHandLocked() ? Off->Item.ItemId : NAME_None, InfusionAppearance);
     CombatPawn->Combat->SetPlayerEquipment(DarkerCrafting::EquipmentBonuses(Inventory),
         Instance->GetCurrentMap() == EDarkerMap::Hideout);
     CombatLoadoutPawn = CombatPawn;

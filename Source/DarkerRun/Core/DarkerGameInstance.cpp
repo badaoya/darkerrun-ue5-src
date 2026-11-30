@@ -49,7 +49,17 @@ void UDarkerGameInstance::Init()
     const bool bM2QA = FParse::Param(Command, TEXT("DarkerM2QA"));
     const bool bM3QA = FParse::Param(Command, TEXT("DarkerM3QA"));
     const bool bM4QA = FParse::Param(Command, TEXT("DarkerM4QA"));
-    if (bM2QA || bM3QA || bM4QA)
+    const bool bM7QA = FParse::Param(Command, TEXT("DarkerM7QA"));
+    if (bM7QA)
+    {
+        FString Profile;
+        if (FParse::Value(Command, TEXT("M7Profile="), Profile)
+            && Profile.StartsWith(TEXT("m7-")) && FPaths::GetCleanFilename(Profile) == Profile
+            && FPaths::MakeValidFileName(Profile) == Profile)
+            SaveDirectory = FPaths::ProjectDir() / TEXT("Saved/M7/Profiles") / Profile;
+        else bTransient = true;
+    }
+    else if (bM2QA || bM3QA || bM4QA)
     {
         // A QA launch may never fall through to the production save directory.
         FString Profile;
@@ -619,15 +629,32 @@ bool UDarkerGameInstance::SeedM4QA(FString& Error)
     ++Candidate->Inventory.Backpack.Version;
     return Commit(Candidate, Error);
 }
+
+bool UDarkerGameInstance::SeedM7QA(FString& Error)
+{
+    if (!FParse::Param(FCommandLine::Get(), TEXT("DarkerM7QA")) || CurrentMap != EDarkerMap::Hideout
+        || Progress->ActiveRun.IsActive() || Progress->Generation > 1)
+        return false;
+    auto* Candidate = CopyProgress();
+    auto& Inventory = Candidate->Inventory;
+    if (const auto* Main = Inventory.Equipment.AtSlot(EDarkerEquipSlot::MainHand);
+        Main && !Inventory.QuickMove(EDarkerContainer::Equipment, EDarkerContainer::Stash, Main->Item.InstanceId, Error))
+        return false;
+    auto Weapon = DarkerItems::Create(TEXT("t2_blood_curved"));
+    Weapon.Infusion = EDarkerInfusion::Frost;
+    if (!Inventory.Equipment.Insert(Weapon)) return false;
+    ++Inventory.Equipment.Version;
+    return Commit(Candidate, Error);
+}
 #endif
 
 #if WITH_DEV_AUTOMATION_TESTS
-void UDarkerGameInstance::InitTransientForTest()
+void UDarkerGameInstance::InitTransientForTest(UDarkerSaveGame* Loaded)
 {
     bTransient = true;
     bCanWriteProgress = true;
-    Progress = NewObject<UDarkerSaveGame>(this);
-    Progress->InitializeInventoryFromLegacy();
+    Progress = Loaded ? Loaded : NewObject<UDarkerSaveGame>(this);
+    if (!Loaded) Progress->InitializeInventoryFromLegacy();
     CurrentMap = EDarkerMap::Hideout;
 }
 #endif

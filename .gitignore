@@ -3,7 +3,12 @@
 /Intermediate/
 /DerivedDataCache/
 /Saved/
-/Content/
+/Content/*
+!/Content/Items/
+/Content/Items/*
+!/Content/Items/Icons/
+/Content/Items/Icons/*
+!/Content/Items/Icons/*.uasset
 /Plugins/*/Binaries/
 /Plugins/*/Intermediate/
 /Plugins/*/DerivedDataCache/

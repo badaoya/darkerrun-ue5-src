@@ -25,6 +25,17 @@ UStaticMesh* PackWeapon(const TCHAR* Family, const TCHAR* Name)
         *FString::Printf(TEXT("/Game/YI_NPC/Meshes/%s_Shared/Weapons/%s.%s"), Family, Name, Name));
 }
 
+void ApplyCuratedBlade(UWeaponAnimProfile& Profile, const TCHAR* MeshName, FVector BladeBase, FVector BladeTip, float Yaw)
+{
+    auto* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(
+        TEXT("/Game/FantasyWeapons/Meshes/%s.%s"), MeshName, MeshName));
+    if (!Mesh) return;
+    Profile.Mesh = Mesh;
+    Profile.Grip = FTransform(FRotator(0, Yaw, 0));
+    Profile.BladeBaseLocal = BladeBase;
+    Profile.BladeTipLocal = BladeTip;
+}
+
 FWeaponAttack Attack(UAnimSequence* Clip, float Start, float End, USoundBase* Sound, float Transition = 0.f, float Close = 0.f)
 {
     FWeaponAttack Action;
@@ -89,6 +100,15 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
             Profile->Damage = 48.f;
             Profile->PoiseDamage = 70.f;
         }
+        if (Id == TEXT("boss_troll_club"))
+        {
+            Profile->Mesh = PackWeapon(TEXT("Giant"), TEXT("SM_Giant_Bone_Mace"));
+            Profile->Grip = FTransform(FRotator(0, 180, 0), FVector(0, 0, 18), FVector(.86));
+            Profile->BladeBaseLocal = FVector(-2, 0, 56);
+            Profile->BladeTipLocal = FVector(1, 0, 85);
+        }
+        if (Id == TEXT("boss_tomb_greatsword"))
+            ApplyCuratedBlade(*Profile, TEXT("SM_M7_TombGreatsword"), FVector(.07, 0, 34.08), FVector(.07, 0, 116.44), 180.f);
     }
     else if (bSpear)
     {
@@ -118,6 +138,15 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
         Profile->Damage = 39.f;
         Profile->PoiseDamage = 36.f;
         Profile->BlockSound = LoadDuelSound(TEXT("two_block1"));
+        if (Id == TEXT("t3_frost_halberd"))
+        {
+            Profile->Mesh = PackWeapon(TEXT("Giant"), TEXT("SM_Giant_Spear"));
+            Profile->Grip = FTransform(FRotator(0, 180, 0), FVector(0, 0, 12), FVector(.56));
+            Profile->BladeBaseLocal = FVector(0, 0, 218);
+            Profile->BladeTipLocal = FVector(0, 0, 267);
+        }
+        if (Id == TEXT("boss_blood_scythe"))
+            ApplyCuratedBlade(*Profile, TEXT("SM_M7_BloodScythe"), FVector(28.12, 0, 87.58), FVector(2.16, 0, 117.03), 180.f);
     }
     else
     {
@@ -147,7 +176,14 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
         Profile->ShieldEquip = Motion(TEXT("AS_HeaterShield_Stand_Equip"), TEXT("HeaterShield"));
         Profile->ShieldUnequip = Motion(TEXT("AS_HeaterShield_Stand_Unequip"), TEXT("HeaterShield"));
         Profile->BlockSound = LoadDuelSound(TEXT("shield_block1"));
-        if (Id == TEXT("t2_engraved_sword")) Profile->Damage = 36.f;
+        if (Id == TEXT("t2_engraved_sword"))
+        {
+            Profile->Mesh = PackWeapon(TEXT("Human"), TEXT("SM_Sword"));
+            Profile->Grip = FTransform(FRotator(0, 90, 0), FVector(0, 0, -3), FVector(1.04));
+            Profile->BladeBaseLocal = FVector(0, 0, 17);
+            Profile->BladeTipLocal = FVector(0, 0, 89);
+            Profile->Damage = 36.f;
+        }
         if (Id == TEXT("t3_dwarf_sword"))
         {
             Profile->Mesh = PackWeapon(TEXT("Dwarf"), TEXT("SM_Dwarf_Sword"));
@@ -168,7 +204,12 @@ UWeaponAnimProfile* UWeaponAnimProfile::CreateNative(UObject* Outer, FName Id)
         {
             Profile->Grip.SetScale3D(FVector(.49));
             Profile->AttackSpeed = 1.22f;
+            ApplyCuratedBlade(*Profile, TEXT("SM_M7_BanditDagger"), FVector(.07, 0, 10.66), FVector(.07, 0, 35.26), 90.f);
         }
+        if (Id == TEXT("t2_blood_curved"))
+            ApplyCuratedBlade(*Profile, TEXT("SM_M7_BloodCurved"), FVector(3.92, 0, 15.18), FVector(-5.72, 0, 72.68), 90.f);
+        if (Id == TEXT("boss_ghost_blade"))
+            ApplyCuratedBlade(*Profile, TEXT("SM_M7_GhostBlade"), FVector(1.59, 0, 13.52), FVector(2.50, 0, 94.64), 90.f);
     }
     return Profile;
 }

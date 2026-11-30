@@ -20,7 +20,6 @@ constexpr float FirstWindup = 1.2f;
 constexpr float FollowupWindup = .87f;
 constexpr float SlamRadius = 300.f;
 constexpr float Recovery = 1.f;
-constexpr double LeashRadius = 2200.;
 constexpr double ReengageRadius = 1800.;
 constexpr double HomeRadius = 200.;
 constexpr float WalkSpeed = 116.f;
@@ -78,13 +77,16 @@ bool ACaveTrollBossCharacter::InitializeBoss()
     Death = Clip(TEXT("Death"));
     for (const auto* Sequence : {Idle.Get(), WalkClip.Get(), Run.Get(), Slam.Get(), Swipe.Get(), Roar.Get(), Hit.Get(), Death.Get()})
         if (!Sequence || Sequence->GetSkeleton() != Skin->GetSkeleton()) return false;
+    auto* TrollDefinition = UMonsterDefinition::CreateNative(this, TEXT("b_cave_troll"));
+    if (!TrollDefinition) return false;
+    SetMonsterIdentity(*TrollDefinition, SpawnId);
 
     GetMesh()->SetSkeletalMeshAsset(Skin);
     GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
     MountWeapon(nullptr, false);
     ConfigureCombatBody(TEXT("Bip001-Spine"), FVector(69, 65, 102), FVector(0, 0, 22));
     EnableCombatTarget();
-    Combat->Initialize(450.f, 240.f);
+    Combat->Initialize(TrollDefinition->MaxHP, TrollDefinition->MaxPoise);
     Combat->MarkHostileNPC();
     Combat->OnCombatEvent.AddUObject(this, &ACaveTrollBossCharacter::OnBossCombatEvent);
     GetCharacterMovement()->MaxWalkSpeed = 140.f;
@@ -92,7 +94,7 @@ bool ACaveTrollBossCharacter::InitializeBoss()
     Anchor = GetActorLocation();
     Play(Idle, true);
     bReady = true;
-    UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll spawned %s HP=450"), *Anchor.ToString());
+    UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll spawned %s HP=%.0f"), *Anchor.ToString(), Combat->GetMaxHP());
     return true;
 }
 
@@ -132,15 +134,12 @@ void ACaveTrollBossCharacter::StartAction(EAction Next)
         Play(Hit, false);
     else if (Next == EAction::Dead)
     {
+        SetEngagedPlayer(nullptr);
         SetWarning(false);
         SetActorEnableCollision(false);
         GetCharacterMovement()->DisableMovement();
         Play(Death, false);
-        Reward.Location = Ground(*this, GetActorLocation(), GetActorLocation().Z - CapsuleHalfHeight);
-        Reward.Contents.Insert(DarkerItems::Create(TEXT("reliquary_silver")));
-        Reward.Contents.Insert(DarkerItems::Create(TEXT("treasure_troll_trophy")));
-        Reward.Contents.Insert(DarkerItems::Create(TEXT("rem_cave_troll")));
-        Reward.Contents.Insert(DarkerItems::Create(TEXT("whetblade_somber")));
+        bRewardRolled = BuildCorpseLoot(Reward, Ground(*this, GetActorLocation(), GetActorLocation().Z - CapsuleHalfHeight));
         SaveRewards(0.f);
         UE_LOG(LogTemp, Display, TEXT("M4 Cave Troll defeated at %s"), *Reward.Location.ToString());
     }
@@ -148,6 +147,8 @@ void ACaveTrollBossCharacter::StartAction(EAction Next)
 
 void ACaveTrollBossCharacter::OnBossCombatEvent(EWeaponCombatEvent Event)
 {
+    if (Event != EWeaponCombatEvent::Death && !bReturningHome)
+        EngageLocalPlayer();
     if (Event == EWeaponCombatEvent::Death)
         StartAction(EAction::Dead);
     else if (!bPhaseTwo && Combat->GetHP() <= Combat->GetMaxHP() * .5f)
@@ -173,7 +174,8 @@ void ACaveTrollBossCharacter::SetWarning(bool bShow)
     {
         const float Angle = Index * (360.f / Segments);
         const FVector Direction = FRotator(0, Angle, 0).Vector();
-        const FVector Position = Ground(*this, ImpactPoint + Direction * SlamRadius + FVector(0, 0, 15), ImpactPoint.Z);
+        const float Radius = bPhaseTwo && RemainingSlams == 1 ? 390.f : SlamRadius;
+        const FVector Position = Ground(*this, ImpactPoint + Direction * Radius + FVector(0, 0, 15), ImpactPoint.Z);
         WarningRing->AddInstance(FTransform(FRotator(0, Angle + 90, 0), Position + FVector(0, 0, 2),
             FVector(.28, .042, .019)), true);
     }
@@ -188,7 +190,7 @@ void ACaveTrollBossCharacter::Strike(ADarkSwordCharacter& Player)
     const FVector Position = Player.GetActorLocation();
     FCollisionQueryParams Query(SCENE_QUERY_STAT(TrollObstruction), false, this);
     Query.AddIgnoredActor(&Player);
-    const float Radius = bSlam ? SlamRadius : 205.f;
+    const float Radius = bSlam ? (bPhaseTwo && RemainingSlams == 1 ? 390.f : SlamRadius) : 205.f;
     if (FMath::Abs(Position.Z - ImpactPoint.Z - 90.) > 105.
         || FVector::DistSquared2D(Position, ImpactPoint) > FMath::Square(Radius)
         || GetWorld()->LineTraceTestByChannel(ImpactPoint + FVector(0, 0, 80), Position, ECC_Visibility, Query))
@@ -226,7 +228,7 @@ void ACaveTrollBossCharacter::Strike(ADarkSwordCharacter& Player)
 void ACaveTrollBossCharacter::SaveRewards(float Delta)
 {
     RewardRetry -= Delta;
-    if (RewardRetry > 0.f || bRewardPlaced) return;
+    if (!bRewardRolled || RewardRetry > 0.f || bRewardPlaced) return;
     RewardRetry = .5f;
     auto* Instance = GetGameInstance<UDarkerGameInstance>();
     FString Error;
@@ -239,7 +241,7 @@ void ACaveTrollBossCharacter::SaveRewards(float Delta)
 
 void ACaveTrollBossCharacter::Tick(float Delta)
 {
-    Super::Tick(Delta);
+    ADarkSwordCharacter::Tick(Delta);
     if (!bReady || Combat->IsFrozen()) return;
     Elapsed += Delta;
     if (Action == EAction::Dead)
@@ -304,9 +306,12 @@ void ACaveTrollBossCharacter::Tick(float Delta)
 
     const FVector ToHome = Anchor - Position;
     const double HomeDistanceSquared = ToHome.SizeSquared2D();
-    if (!bReturningHome && HomeDistanceSquared > FMath::Square(LeashRadius))
+    if (!bReturningHome && (HomeDistanceSquared > FMath::Square(BossLeash)
+        || (bPlayerAlive && FVector::DistSquared2D(Player->GetActorLocation(), Anchor) > FMath::Square(BossLeash)
+            && IsEngagedWith(*Player))))
     {
         bReturningHome = true;
+        SetEngagedPlayer(nullptr);
         GetCharacterMovement()->StopMovementImmediately();
     }
     if (bReturningHome)
@@ -329,6 +334,8 @@ void ACaveTrollBossCharacter::Tick(float Delta)
         Play(Idle, true);
         return;
     }
+    if (FVector::DistSquared2D(Player->GetActorLocation(), Anchor) <= FMath::Square(BossLeash))
+        SetEngagedPlayer(Player);
     SetActorRotation(FMath::RInterpTo(GetActorRotation(), Offset.GetSafeNormal2D().Rotation(), Delta, 4.5f));
     if (RangeSquared < FMath::Square(255.) && Elapsed > NextAttack && Combat->CanAct())
     {

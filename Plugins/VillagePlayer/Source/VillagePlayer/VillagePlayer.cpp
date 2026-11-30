@@ -163,6 +163,22 @@ void ADarkSwordCharacter::MountShield(FName ItemId)
         Shield->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector(.65f)));
         return;
     }
+    if (ItemId == TEXT("t1_buckler") || ItemId == TEXT("t1_round_shield"))
+    {
+        const bool bBuckler = ItemId == TEXT("t1_buckler");
+        const TCHAR* Path = bBuckler
+            ? TEXT("/Game/ModularMedievalNPC/CharacterParts/Meshes/SM_shield_guard_01.SM_shield_guard_01")
+            : TEXT("/Game/ModularMedievalNPC/CharacterParts/Meshes/SM_shield_ellipse_01.SM_shield_ellipse_01");
+        if (auto* ShieldMesh = LoadObject<UStaticMesh>(nullptr, Path))
+        {
+            const FVector Scale = bBuckler ? FVector(.42, .56, .57) : FVector(.47, .71, .77);
+            const FRotator Rotation(0, -35, 0);
+            const FVector Handle(0, bBuckler ? 16. : 19., 0);
+            Shield->SetStaticMesh(ShieldMesh);
+            Shield->SetRelativeTransform(FTransform(Rotation, Rotation.RotateVector(-Handle * Scale), Scale));
+            return;
+        }
+    }
     Shield->SetStaticMesh(Defaults->Shield->GetStaticMesh());
     Shield->SetRelativeTransform(Defaults->Shield->GetRelativeTransform());
 }

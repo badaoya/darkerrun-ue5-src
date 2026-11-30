@@ -16,9 +16,23 @@ public:
     FVector GetPatrolOrigin() const { return PatrolOrigin; }
     FName GetSpawnId() const { return SpawnId; }
     void UpdateLocomotion(bool bGuarding);
+    bool IsRegionalBoss() const { return Definition && Definition->Rank == EMonsterRank::Boss; }
+    bool IsEngagedWith(const APawn& Player) const;
+    void SetEngagedPlayer(APawn* Player);
+    virtual bool IsPhaseTwo() const { return bRegionalPhaseTwo; }
+    virtual FText CombatHint() const;
+    void SetCombatHint(const FText& Hint) { TechniqueHint = Hint; }
+    static constexpr float BossLeash = 2200.f;
+
+protected:
+    void SetMonsterIdentity(UMonsterDefinition& InDefinition, FName InSpawnId);
+    bool BuildCorpseLoot(FDarkerCorpseLoot& Loot, FVector Ground) const;
+    void EngageLocalPlayer();
 
 private:
     void OnMonsterCombatEvent(EWeaponCombatEvent Event);
+    void PersistCorpse();
+    void TickDeathCloud(float Delta);
     UPROPERTY() TObjectPtr<UMonsterDefinition> Definition;
     UPROPERTY() TObjectPtr<UAnimSequence> Walk;
     FVector PatrolOrigin;
@@ -26,5 +40,11 @@ private:
     float FallElapsed = 0.f;
     float CorpseRetry = 0.f;
     bool bFallen = false;
+    bool bCorpseSaved = false;
+    bool bRegionalPhaseTwo = false;
+    float DeathCloudClock = 0.f;
+    float DeathCloudNextPulse = 0.f;
+    TWeakObjectPtr<APawn> EngagedPlayer;
+    FText TechniqueHint;
     TOptional<FDarkerCorpseLoot> RolledLoot;
 };

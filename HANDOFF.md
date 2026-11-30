@@ -2,9 +2,9 @@
 
 > 每次里程碑验收通过后更新（总行数保持在 160 行以内）。
 
-## 1. 当前基线（Elden × Dark 实机升级进行中：M6 已过双脑终审）
+## 1. 当前基线（Elden × Dark 实机升级进行中：M7 已打标，正在冲刺 M8 最终 UI 对齐）
 - **工程路径**：`E:\NEW Darker\DarkerRun\DarkerRun.uproject`（UE 5.5.4）
-- **当前状态**：**M0–M6 全里程碑完成验收并打标（最新 Tag：`m6-elden-systems`）**
+- **当前状态**：**M0–M7 全里程碑完成验收并打标（最新 Tag：`m7-monsters-3d`）**
 - **一键试玩入口**：`E:\NEW Darker\DarkerRun\开始DarkerRun试玩.cmd`
 - **原生编译命令**：`& "E:\NEW Darker\UE_5.5\Engine\Build\BatchFiles\Build.bat" DarkerRunEditor Win64 Development "-Project=E:\NEW Darker\DarkerRun\DarkerRun.uproject" -NoHotReloadFromIDE -NoUBA -NoUbaLocal`
 - **锁定设计（全部落地并验证）**：单人完整闭环 | 硬核全掉仅保安全袋（Lv1 `2×2` / Lv2 `2×3` / Lv3 `3×3` + 免费 T1 保底）| 封匣铭纹永久升营地 + 按件词条锻造 | 3 种人型敌兵 + 洞穴巨魔 Boss | 4 张探险大地图全开放
@@ -17,6 +17,7 @@
 - [x] **M4**（`m4-vertical-slice`）：三级双页打造台与 13 条 T1–T3 配方（按件铭纹词条锻造）+ 洞穴巨魔 Boss（83 骨骼动画/半血咆哮双锤/牵引回位）+ 四张探险大地图全开放 + 22/22 物品图标 + SFX005 音效收官
 - [x] **M5**（`m5-ui-redesign`）：Dark and Darker 风格暗黑奇幻 UI/UX 全面视觉重制（23 张定制黑曜石浮雕/鎏金边角/拉丝锻铁/羽化丝带/槽位纹理 + 古典中文字体体系 `STZHONGS` / `Noto Sans SC` + 7 套 UMG 界面重构与 1080p GPU 实机逐张审图定版）
 - [x] **M6**（`m6-elden-systems`）：无体力条战斗底座（盾牌减伤+独立架势破防+Q 键 14 武器固有战技防切装冷却+LeftAlt 三档负重闪避+出血/冻伤/猩红腐败异常与苔药涂油）+ 8 槽法环装备与 77 件物品（78/78 原版高精 PNG 图标）+ `+1~+5` 锻造石强化/四大质变/永久砥石与首领追忆图纸 + `v1/v2 → v3` 原子存档迁移
+- [x] **M7**（`m7-monsters-3d`）：5 把精选 3D 武器 OBJ 导入与四大质变 PBR 材质实例 + 四图 20 种怪物与 4 位双阶段区域首领完整生态（墓穴骑士长/血誓牧首/失魂王/2200HP 洞穴巨魔）+ 跨进程重启尸体/GUID 持久验证与 15/15 自动化测试通过
 
 ## 3. 变更日志
 - `2026-11-30 | Init`：完成 Gemini + `gpt-6.2-astra` 联合架构规划并获用户拍板；建立 `AGENTS.md` / `GEMINI.md` / `HANDOFF.md`。
@@ -27,3 +28,4 @@
 - `2026-11-30 | M4 PASS (m4-vertical-slice)`：完成双页三级打造台与 13 条 T1–T3 配方（4 种 T3 铭纹词条穿脱与持久化验证）、洞穴巨魔 83 骨骼完整动画 + 半血咆哮双锤 + 22m 牵引回位、多层地牢与暗黑监狱正式迁入开放、22/22 物品 `Texture2D` 图标与 T3 巨盾第一人称视野优化、6 类 SFX005 + 10817 巨魔咆哮声接入，9/9 UE 自动化测试与 M1–M4 RTX 5070 隔离桌面全量回归零报错通过（`2a69065`）。
 - `2026-11-30 | M5 PASS (m5-ui-redesign)`：Gemini 亲自重制全部 7 套 UMG 界面与视觉体系：生成并导入 23 张暗黑奇幻九宫格材质资产至 `/Game/Hideout/UI/Theme/`（黑曜石织锦面板、鎏金菱形分割线与标题横幅、锻铁/鎏金/猩红立体按钮、凹陷背包格与安全袋金格、金属槽液态血/体力条、羽化战斗丝带与地图渐变暗角）；切换全字库古典衬线体 `STZHONGS.TTF` + `Noto Sans SC Medium`；重构底部居中战斗 HUD、顶部悬浮 Boss 血条、战桌画框四图出征板、带 44px 稀有度图标的三栏打造台、带实时顶栏货币与单行负重的背包搜刮页、以及带 40px 图标列表的撤离/阵亡结算页。通过 9/9 UE 自动化测试及 M1/M2/M4 RTX 5070 1080p 隔离桌面实机零错复验。
 - `2026-11-30 | M6 PASS (m6-elden-systems)`：落地无体力条战斗（`FCombatHitSpec` 统一结算、`GuardPoise` 跨双手切盾保残、14 武器 Q 固有战技与按 `SkillId` 持久冷却、`LeftAlt` 真实闪避与三档负重、出血/冻伤/猩红腐败与苔药涂油）、8 槽装备（头/胸/手/腿/主/副/双护符）、77 件物品与 78/78 高精 Dark PNG 图标导入、+1~+5 强化与厚重/锋利/鲜血/寒冷四大质变、永久砥石与首领追忆图纸事务、以及 `v1/v2 → v3` 原子存档迁移（含旧封匣 `TableVersion==1` 分表兼容）；经 Astra 审计修补 3 项 P1 后通过 0 错误编译、13/13 UE 自动化测试及 M1/M2/M4 隔离桌面实机回归。
+- `2026-11-30 | M7 PASS (m7-monsters-3d)`：导入 5 把精选 `.obj` 武器（41–155 cm 规范尺度、刃面扫掠拟合误差 `< 3.5 cm`）并构建 Heavy/Keen/Blood/Frost 四大质变 PBR 材质实例；扩展 `FMonsterDefinition` 与 `DarkerMonsterPlacement` 落地四图 20 种怪物与 4 位双阶段区域首领（墓穴骑士长/血誓牧首/失魂王/2200HP 洞穴巨魔）及统一 `FindEngagedBoss` 血条绑定；通过 0 错误编译、15/15 UE 自动化测试、四图 Boss 实机双阶段交战+部分拾取+进程重启持久验证及 M1/M2/M4 全量回归（注：未从商业 Pak 提取新增版权角色，除洞穴巨魔外沿用模块化人形骨架，随时可 1 行替换独立 Boss 模型）。

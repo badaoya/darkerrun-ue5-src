@@ -34,7 +34,7 @@ bool WriteLegacyGeneration(UDarkerSaveGame& Save, const FString& Path)
     return FFileHelper::SaveArrayToFile(Bytes, *Path);
 }
 
-const FDarkerGridEntry* FindItem(const FDarkerInventoryContainer& Container, FName Id)
+const FDarkerGridEntry* FindM6Item(const FDarkerInventoryContainer& Container, FName Id)
 {
     return Container.Entries.FindByPredicate([Id](const FDarkerGridEntry& Entry) { return Entry.Item.ItemId == Id; });
 }
@@ -176,7 +176,7 @@ bool FDarkerM6Migration::RunTest(const FString& Parameters)
         TestTrue(TEXT("Real M4 active run migrated"),
             bMigrated && Real->ActiveRun.IsActive() && Real->Validate() && Real->Inventory.Equipment.AtSlot(Slot::Chest));
         auto RecoveredInventory = Real->Inventory;
-        const auto* Silver = FindItem(RecoveredInventory.Loot, TEXT("reliquary_silver"));
+        const auto* Silver = FindM6Item(RecoveredInventory.Loot, TEXT("reliquary_silver"));
         if (!TestTrue(TEXT("Actual M4 save contains a v1 silver reliquary"), Silver && Silver->Item.TableVersion == 1))
             return false;
         const FGuid SilverId = Silver->Item.InstanceId;
@@ -336,7 +336,7 @@ bool FDarkerM6Forge::RunTest(const FString& Parameters)
     Save->UpdateStatistics();
     TestFalse(TEXT("Locked blueprint cannot recast"), Game->RecastBossWeapon(TEXT("boss_tomb_greatsword"), Error));
     TestTrue(TEXT("Sacrifice atomically unlocks and awards first boss weapon"), Game->SacrificeRemembrance(Rem.InstanceId, Error));
-    const auto* Boss = FindItem(Game->GetInventory().Stash, TEXT("boss_tomb_greatsword"));
+    const auto* Boss = FindM6Item(Game->GetInventory().Stash, TEXT("boss_tomb_greatsword"));
     if (!TestNotNull(TEXT("Boss weapon delivered"), Boss)) return false;
     const FGuid BossId = Boss->Item.InstanceId;
     TestFalse(TEXT("Boss weapons cannot infuse"), Game->InfuseItem(BossId, EDarkerInfusion::Frost, Error));

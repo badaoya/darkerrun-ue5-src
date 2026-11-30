@@ -66,6 +66,13 @@ private:
     void TickM2QA(float DeltaSeconds);
     void TickM3QA(float DeltaSeconds);
     void TickM4QA(float DeltaSeconds);
+    void TickM7QA(float DeltaSeconds);
+    FString M7Output, M7Scenario;
+    double M7Warmup = 0.;
+    float M7PhaseTellTime = 0.f;
+    int32 M7Frame = 0, M7VideoFrame = 0;
+    bool bM7Resume = false;
+    bool bM7PlayerHit = false, bM7BossHit = false, bM7PhaseTell = false;
     FString M4Output, M4Phase;
     int32 M4Frame = 0, M4VideoFrame = 0;
     float M4StepSeconds = 0.f;

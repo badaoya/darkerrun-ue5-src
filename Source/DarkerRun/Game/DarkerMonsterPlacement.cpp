@@ -1,172 +1,221 @@
 #include "Game/DarkerGameMode.h"
 #include "CombatAttributeComponent.h"
-#include "Components/PointLightComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Core/DarkerGameInstance.h"
-#include "Engine/PointLight.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/PointLight.h"
 #include "EngineUtils.h"
 #include "Extraction/LootContainerActor.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "Monsters/MonsterCharacter.h"
 #include "Monsters/CaveTrollBossCharacter.h"
+#include "Monsters/MonsterCharacter.h"
 #include "WeaponAnimProfile.h"
+
+namespace
+{
+struct FMonsterPlacement
+{
+    const TCHAR* SpawnId;
+    const TCHAR* MonsterId;
+    TArray<FIntPoint> Offsets;
+};
+
+// The M3/M4 keys stay stable so an active older expedition can restore its corpses.
+const FMonsterPlacement DepthsEncounters[] =
+{
+    {TEXT("guard_shield"), TEXT("m_shield_guard"), {{330, 0}, {275, 0}}},
+    {TEXT("heavy_axeman"), TEXT("m_crypt_warden"), {{900, 0}, {775, 160}, {690, -135}, {630, 0}}},
+    {TEXT("dungeon_raider"), TEXT("m_skeleton"), {{1050, -120}, {865, 225}, {790, -190}}},
+    {TEXT("depths_crossbow"), TEXT("m_crossbow"), {{1150, 140}, {1000, -195}, {735, 255}}},
+    {TEXT("depths_walden"), TEXT("b_tomb_knight"), {{1360, 0}, {1240, -160}, {970, 100}, {640, 140}}},
+};
+
+const FMonsterPlacement VillageEncounters[] =
+{
+    {TEXT("village_raider_road"), TEXT("m_raider"), {{440, 0}, {410, 220}, {360, 0}}},
+    {TEXT("village_raider_square"), TEXT("m_blood_zealot"), {{1120, 380}, {870, -390}, {880, 0}}},
+    {TEXT("village_hound"), TEXT("m_plague_hound"), {{660, -225}, {640, 275}, {590, 0}}},
+    {TEXT("village_executioner"), TEXT("m_executioner"), {{1230, -250}, {1090, 80}, {840, 285}}},
+    {TEXT("village_mordred"), TEXT("b_blood_prelate"), {{1510, 100}, {1290, 0}, {980, -265}, {820, 110}}},
+};
+
+const FMonsterPlacement VaultEncounters[] =
+{
+    {TEXT("guard_shield"), TEXT("m_frost_lancer"), {{350, 0}, {270, 160}, {265, 0}, {0, -310}}},
+    {TEXT("heavy_axeman"), TEXT("m_heavy_axe"), {{650, 0}, {530, -135}, {470, 150}, {432, 0}, {0, 340}}},
+    {TEXT("vault_banshee"), TEXT("m_banshee"), {{820, -195}, {644, 185}, {470, -185}}},
+    {TEXT("vault_bladehand"), TEXT("m_bladehand"), {{1100, 0}, {840, 80}, {580, 200}}},
+    {TEXT("vault_artos"), TEXT("b_ghost_king"), {{1340, 0}, {1030, 135}, {760, -145}, {550, 10}}},
+};
+
+const FMonsterPlacement PrisonEncounters[] =
+{
+    {TEXT("cave_troll_boss"), TEXT("b_cave_troll"), {{680, 0}, {820, 270}, {580, -240}, {575, 245},
+        {510, 0}, {0, 520}, {0, -525}, {-580, 0}, {-385, 435}, {400, 290}}},
+    {TEXT("heavy_axeman"), TEXT("m_jailer"), {{-150, -305}, {0, -360}, {-195, 370}, {0, 390}}},
+    {TEXT("prison_inmate"), TEXT("m_rot_prisoner"), {{-560, -220}, {-390, -160}, {510, 345}}},
+    {TEXT("prison_hound"), TEXT("m_hellhound"), {{-535, 350}, {260, -460}, {430, 335}}},
+    {TEXT("prison_cyclops"), TEXT("m_cyclops"), {{970, 345}, {910, 410}, {775, -300}, {540, 415}}},
+};
+
+TArrayView<const FMonsterPlacement> EncounterTable(EDarkerMap Map)
+{
+    switch (Map)
+    {
+    case EDarkerMap::DepthsBelow: return DepthsEncounters;
+    case EDarkerMap::ChurchVillage: return VillageEncounters;
+    case EDarkerMap::Multistory: return VaultEncounters;
+    case EDarkerMap::Prison: return PrisonEncounters;
+    default: return {};
+    }
+}
+
+void AddEncounterLight(UWorld& World, FVector At, float Intensity, float Radius, FLinearColor Color)
+{
+    if (auto* Fixture = World.SpawnActor<APointLight>(At, FRotator::ZeroRotator))
+    {
+        auto* Light = Fixture->PointLightComponent.Get();
+        Light->SetMobility(EComponentMobility::Movable);
+        Light->SetIntensityUnits(ELightUnits::Candelas);
+        Light->SetIntensity(Intensity);
+        Light->SetLightColor(Color);
+        Light->SetAttenuationRadius(Radius);
+        Light->SetSourceRadius(48.f);
+        Light->SetVolumetricScatteringIntensity(.07f);
+        Light->SetCastShadows(false);
+    }
+}
+}
 
 void ADarkerGameMode::PrepareMonsters(const APawn& Pawn)
 {
-    const auto* Player = Cast<ADarkSwordCharacter>(&Pawn);
-    const auto* Instance = GetGameInstance<UDarkerGameInstance>();
-    const auto& Inventory = Instance->GetInventory();
-    if (bPlacedMonsters)
-    {
-        if (GetWorld()->GetTimeSeconds() < NextCorpseRetry) return;
-        NextCorpseRetry = GetWorld()->GetTimeSeconds() + .5f;
-        for (const auto& Saved : Inventory.Corpses)
-            if (!Monsters.Contains(Saved.Key) && !CorpseActors.Contains(Saved.Key)) PlaceCorpse(Saved.Key, Saved.Value);
-        return;
-    }
-    if (!Player || !Player->GetCharacterMovement()->IsMovingOnGround()) return;
-    bPlacedMonsters = true;
-    const FVector Origin = Pawn.GetActorLocation();
-    const FVector Forward = Pawn.GetActorForwardVector().GetSafeNormal2D();
-    const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward);
+    auto* Instance = GetGameInstance<UDarkerGameInstance>();
+    if (!Instance || !Instance->IsExpedition()) return;
     UWorld* World = GetWorld();
-    auto AddPractical = [&](FVector At, float Intensity, float Radius, FLinearColor Color)
-    {
-        if (auto* Fixture = World->SpawnActor<APointLight>(At, FRotator::ZeroRotator))
-        {
-            auto* Light = Fixture->PointLightComponent.Get();
-            Light->SetMobility(EComponentMobility::Movable);
-            Light->SetIntensityUnits(ELightUnits::Candelas);
-            Light->SetIntensity(Intensity);
-            Light->SetLightColor(Color);
-            Light->SetAttenuationRadius(Radius);
-            Light->SetSourceRadius(48.f);
-            Light->SetVolumetricScatteringIntensity(.07f);
-            Light->SetCastShadows(false);
-        }
-    };
-    auto Spawn = [&](FName SpawnId, FName DefinitionId, const TArray<FVector>& CandidateOffsets)
-    {
-        if (const auto* Saved = Inventory.Corpses.Find(SpawnId))
-        {
-            const FDarkerCorpseLoot Copy = *Saved;
-            PlaceCorpse(SpawnId, Copy);
-            return;
-        }
-        auto* Def = UMonsterDefinition::CreateNative(this, DefinitionId);
-        if (!Def || !Def->Weapon || !Def->Skin || !Def->Weapon->MatchesSkeleton(*Def->Skin))
-        {
-            UE_LOG(LogTemp, Error, TEXT("M3 invalid monster definition %s"), *DefinitionId.ToString());
-            return;
-        }
-        FCollisionQueryParams Query(SCENE_QUERY_STAT(MonsterSpawnGround), false, &Pawn);
-        for (const FVector& Offset : CandidateOffsets)
-        {
-            const FVector Probe = Origin + Offset;
-            FHitResult Floor;
-            if (!World->LineTraceSingleByChannel(Floor, Probe + FVector(0,0,175), Probe - FVector(0,0,320), ECC_Visibility, Query)
-                || Floor.ImpactNormal.Z < .70) continue;
-            const FVector Standing = Floor.ImpactPoint + FVector(0,0,95.);
-            if (World->OverlapBlockingTestByChannel(Standing, FQuat::Identity, ECC_Pawn,
-                FCollisionShape::MakeCapsule(40., 87.), Query)) continue;
-            FActorSpawnParameters Params;
-            Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
-            const FRotator Facing(0, (Origin - Standing).Rotation().Yaw, 0);
-            if (auto* Mob = World->SpawnActor<AMonsterCharacter>(AMonsterCharacter::StaticClass(), Standing, Facing, Params))
-            {
-                Mob->Initialize(*Def, SpawnId);
-                Monsters.Add(SpawnId, Mob);
-                return;
-            }
-        }
-        UE_LOG(LogTemp, Error, TEXT("M3 no walkable spawn found for %s"), *SpawnId.ToString());
-    };
+    if (World->GetTimeSeconds() < NextCorpseRetry) return;
+    NextCorpseRetry = World->GetTimeSeconds() + .5f;
+    for (const auto& Saved : Instance->GetInventory().Corpses)
+        if (!Monsters.Contains(Saved.Key) && !CorpseActors.Contains(Saved.Key))
+            PlaceCorpse(Saved.Key, Saved.Value);
 
-    if (Instance->GetCurrentMap() == EDarkerMap::DepthsBelow)
+    const auto* Player = Cast<ADarkSwordCharacter>(&Pawn);
+    if (bPlacedMonsters || !Player || !Player->GetCharacterMovement()->IsMovingOnGround()) return;
+    const auto Map = Instance->GetCurrentMap();
+    const auto Encounters = EncounterTable(Map);
+    if (Encounters.IsEmpty()) return;
+    if (!bSetEncounterAnchor)
     {
-        Spawn(TEXT("guard_shield"), TEXT("guard_shield"), {Forward * 330., Forward * 275.});
-        Spawn(TEXT("heavy_axeman"), TEXT("heavy_axeman"), {Forward * 900., Forward * 775. + Right * 160.,
-            Forward * 690. - Right * 135., Forward * 630., Forward * 520. + Right * 175.});
-        Spawn(TEXT("dungeon_raider"), TEXT("village_raider"), {Forward * 1050. - Right * 120.,
-            Forward * 865. + Right * 225., Forward * 790. - Right * 190., Forward * 715., Forward * 610. + Right * 110.});
-    }
-    else if (Instance->GetCurrentMap() == EDarkerMap::ChurchVillage)
-    {
-        Spawn(TEXT("village_raider_road"), TEXT("village_raider"), {Forward * 440., Forward * 410. + Right * 220., Forward * 360.});
-        Spawn(TEXT("village_raider_square"), TEXT("guard_shield"), {Forward * 1120. + Right * 380., Forward * 870. - Right * 390., Forward * 880.});
-        // The entrance brazier is emissive. Give the shaded road a practical light
-        // so silhouettes remain readable when players fight with the sky behind them.
-        const FVector Position = Origin + Forward * 75. + Right * 190. + FVector(0,0,120.);
-        if (auto* Fixture = World->SpawnActor<APointLight>(APointLight::StaticClass(), Position, FRotator::ZeroRotator))
+        bSetEncounterAnchor = true;
+        EncounterAnchor = Pawn.GetActorLocation();
+        EncounterForward = Pawn.GetActorForwardVector().GetSafeNormal2D();
+        const FVector Right = FVector::CrossProduct(FVector::UpVector, EncounterForward);
+        if (Map == EDarkerMap::ChurchVillage)
+            AddEncounterLight(*World, EncounterAnchor + EncounterForward * 75. + Right * 190. + FVector(0, 0, 120),
+                68.f, 650.f, FLinearColor(1.f, .83f, .66f));
+        else if (Map == EDarkerMap::Multistory)
         {
-            auto* BrazierLight = Fixture->PointLightComponent.Get();
-            BrazierLight->SetMobility(EComponentMobility::Movable);
-            BrazierLight->SetIntensityUnits(ELightUnits::Candelas);
-            BrazierLight->SetIntensity(68.f);
-            BrazierLight->SetLightColor(FLinearColor(1.f, .83f, .66f));
-            BrazierLight->SetAttenuationRadius(650.f);
-            BrazierLight->SetSourceRadius(45.f);
-            BrazierLight->SetCastShadows(false);
+            AddEncounterLight(*World, EncounterAnchor + EncounterForward * 145. + Right * 205. + FVector(0, 0, 145),
+                130.f, 1250.f, FLinearColor(1.f, .73f, .45f));
+            AddEncounterLight(*World, EncounterAnchor + EncounterForward * 650. - Right * 210. + FVector(0, 0, 165),
+                95.f, 1200.f, FLinearColor(.69f, .80f, 1.f));
         }
-    }
-    else if (Instance->GetCurrentMap() == EDarkerMap::Multistory)
-    {
-        AddPractical(Origin + Forward * 145. + Right * 205. + FVector(0, 0, 145), 130.f, 1250.f, FLinearColor(1.f,.73f,.45f));
-        AddPractical(Origin + Forward * 650. - Right * 210. + FVector(0, 0, 165), 95.f, 1200.f, FLinearColor(.69f,.80f,1.f));
-        Spawn(TEXT("guard_shield"), TEXT("guard_shield"), {Forward * 350., Forward * 270. + Right * 160.,
-            Forward * 265., -Right * 310.});
-        Spawn(TEXT("heavy_axeman"), TEXT("heavy_axeman"), {Forward * 650., Forward * 530. - Right * 135.,
-            Forward * 470. + Right * 150., Forward * 432., Right * 340.});
-    }
-    else if (Instance->GetCurrentMap() == EDarkerMap::Prison)
-    {
-        for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+        else if (Map == EDarkerMap::Prison)
         {
-            auto* Light = It->FindComponentByClass<UDirectionalLightComponent>();
-            if (Light && Light->Mobility == EComponentMobility::Movable)
+            for (TActorIterator<ADirectionalLight> It(World); It; ++It)
             {
-                Light->SetIntensity(Light->Intensity * .40f);
-                Light->SetLightColor(FLinearColor(.68f, .78f, 1.f));
+                auto* Light = It->FindComponentByClass<UDirectionalLightComponent>();
+                if (Light && Light->Mobility == EComponentMobility::Movable)
+                {
+                    Light->SetIntensity(Light->Intensity * .40f);
+                    Light->SetLightColor(FLinearColor(.68f, .78f, 1.f));
+                }
             }
+            AddEncounterLight(*World, EncounterAnchor + EncounterForward * 400. + Right * 220. + FVector(0, 0, 240),
+                235.f, 1600.f, FLinearColor(1.f, .55f, .26f));
         }
-        AddPractical(Origin + Forward * 400. + Right * 220. + FVector(0, 0, 240), 235.f, 1600.f, FLinearColor(1.f,.55f,.26f));
-        Spawn(TEXT("heavy_axeman"), TEXT("heavy_axeman"), {-Forward * 150. - Right * 305., -Right * 360.,
-            -Forward * 195. + Right * 370., Right * 390.});
-        if (const auto* Saved = Inventory.Corpses.Find(ACaveTrollBossCharacter::SpawnId))
+    }
+
+    const FVector Right = FVector::CrossProduct(FVector::UpVector, EncounterForward);
+    bool bAllPlaced = true;
+    for (const auto& Entry : Encounters)
+    {
+        const FName SpawnId(Entry.SpawnId);
+        if (Monsters.Contains(SpawnId) || Instance->GetInventory().Corpses.Contains(SpawnId)) continue;
+        const bool bTroll = SpawnId == ACaveTrollBossCharacter::SpawnId;
+        const auto* Defaults = GetDefault<AMonsterCharacter>()->GetCapsuleComponent();
+        auto* Def = UMonsterDefinition::CreateNative(this, Entry.MonsterId);
+        if (!Def || Def->MapId != Map || (!bTroll && (!Def->Weapon || !Def->Skin || !Def->Weapon->MatchesSkeleton(*Def->Skin))))
         {
-            const FDarkerCorpseLoot Copy = *Saved;
-            PlaceCorpse(ACaveTrollBossCharacter::SpawnId, Copy);
-            return;
+            UE_LOG(LogTemp, Error, TEXT("M7 invalid encounter definition %s"), Entry.MonsterId);
+            continue;
         }
-        FCollisionQueryParams Query(SCENE_QUERY_STAT(TrollArena), false, &Pawn);
-        for (const FVector& Offset : {Forward * 680., Forward * 820. + Right * 270., Forward * 580. - Right * 240.,
-             Forward * 575. + Right * 245., Forward * 510., Right * 520., -Right * 525., -Forward * 580.,
-             -Forward * 385. + Right * 435., Forward * 400. + Right * 290.})
+        const float HalfHeight = bTroll ? ACaveTrollBossCharacter::CapsuleHalfHeight
+            : Defaults->GetUnscaledCapsuleHalfHeight() * Def->VisualScale;
+        const float Radius = bTroll ? ACaveTrollBossCharacter::CapsuleRadius
+            : Defaults->GetUnscaledCapsuleRadius() * Def->VisualScale;
+        const bool bBoss = Def->Rank == EMonsterRank::Boss;
+        auto TryPlace = [&](FVector Probe)
         {
-            const FVector Probe = Origin + Offset;
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(M7EncounterGround), false, &Pawn);
             FHitResult Floor;
-            if (!World->LineTraceSingleByChannel(Floor, Probe + FVector(0,0,64), Probe - FVector(0,0,185), ECC_Visibility, Query)
-                || Floor.ImpactNormal.Z < .8 || FMath::Abs(Floor.ImpactPoint.Z - (Origin.Z - 93)) > 100)
-                continue;
-            const FVector Standing = Floor.ImpactPoint + FVector(0, 0, ACaveTrollBossCharacter::CapsuleHalfHeight + 3);
-            const bool bOverlap = World->OverlapBlockingTestByChannel(Standing, FQuat::Identity, ECC_Pawn,
-                FCollisionShape::MakeCapsule(ACaveTrollBossCharacter::CapsuleRadius, ACaveTrollBossCharacter::CapsuleHalfHeight), Query);
-            const bool bOccluded = World->LineTraceTestByChannel(Origin, Standing, ECC_Visibility, Query);
-            UE_LOG(LogTemp, Display, TEXT("M4 Prison arena probe %s floor=%s overlap=%d occluded=%d"),
-                *Standing.ToString(), *GetNameSafe(Floor.GetActor()), bOverlap, bOccluded);
-            if (bOverlap || bOccluded)
-                continue;
-            auto* Boss = World->SpawnActor<ACaveTrollBossCharacter>(Standing, (Origin - Standing).GetSafeNormal2D().Rotation());
-            if (Boss && Boss->InitializeBoss())
+            if (!World->LineTraceSingleByChannel(Floor, Probe + FVector(0,0,70), Probe - FVector(0,0,185), ECC_Visibility, Query)
+                || Floor.ImpactNormal.Z < .73 || FMath::Abs(Floor.ImpactPoint.Z - (Probe.Z - 93.)) > 90.)
+                return false;
+            const FVector Standing = Floor.ImpactPoint + FVector(0,0,HalfHeight + 3.f);
+            if (World->OverlapBlockingTestByChannel(Standing, FQuat::Identity, ECC_Pawn,
+                    FCollisionShape::MakeCapsule(Radius, HalfHeight), Query)
+                || (bBoss && World->LineTraceTestByChannel(EncounterAnchor, Standing, ECC_Visibility, Query)))
+                return false;
+            if (FVector::DistSquared2D(Standing, Pawn.GetActorLocation()) < FMath::Square(170.)) return false;
+            FActorSpawnParameters Params;
+            Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            const FRotator Facing(0, (EncounterAnchor - Standing).Rotation().Yaw, 0);
+            if (bTroll)
             {
-                Monsters.Add(ACaveTrollBossCharacter::SpawnId, Boss);
-                return;
+                auto* Boss = World->SpawnActor<ACaveTrollBossCharacter>(ACaveTrollBossCharacter::StaticClass(), Standing, Facing, Params);
+                if (!Boss) return false;
+                if (!Boss->InitializeBoss()) { Boss->Destroy(); return false; }
+                Monsters.Add(SpawnId, Boss);
+                return true;
             }
-            if (Boss) Boss->Destroy();
+            auto* Mob = World->SpawnActor<AMonsterCharacter>(AMonsterCharacter::StaticClass(), Standing, Facing, Params);
+            if (!Mob) return false;
+            Mob->Initialize(*Def, SpawnId);
+            Monsters.Add(SpawnId, Mob);
+            return true;
+        };
+        bool bPlaced = false;
+        for (const FIntPoint Offset : Entry.Offsets)
+        {
+            if (TryPlace(EncounterAnchor + EncounterForward * Offset.X + Right * Offset.Y))
+            {
+                bPlaced = true;
+                break;
+            }
         }
-        UE_LOG(LogTemp, Error, TEXT("M4 failed to place Cave Troll on clear Prison ground"));
+        for (int32 Ring = 0; !bPlaced && Ring < 4; ++Ring)
+        {
+            for (int32 Angle = 0; !bPlaced && Angle < 24; ++Angle)
+            {
+                const FVector Direction = EncounterForward.RotateAngleAxis(Angle * 15.f, FVector::UpVector);
+                bPlaced = TryPlace(EncounterAnchor + Direction * (450.f + Ring * 185.f));
+            }
+        }
+        bAllPlaced &= bPlaced;
     }
+    bPlacedMonsters = bAllPlaced;
+    if (bAllPlaced)
+        UE_LOG(LogTemp, Display, TEXT("M7 ecology complete map=%d live=%d corpses=%d"),
+            static_cast<int32>(Map), Monsters.Num(), CorpseActors.Num());
+}
+
+AMonsterCharacter* ADarkerGameMode::FindEngagedBoss(const APawn& Pawn) const
+{
+    for (const auto& Entry : Monsters)
+        if (IsValid(Entry.Value) && Entry.Value->IsEngagedWith(Pawn)) return Entry.Value;
+    return nullptr;
 }
 
 bool ADarkerGameMode::PlaceCorpse(FName SpawnId, const FDarkerCorpseLoot& LootData)
@@ -208,7 +257,7 @@ AMonsterCharacter* ADarkerGameMode::FindEnemy(const APawn& Pawn) const
     for (const auto& Entry : Monsters)
     {
         auto* Mob = Entry.Value.Get();
-        if (!IsValid(Mob) || Mob->Combat->GetHP() <= 0.f) continue;
+        if (!IsValid(Mob) || Mob->IsRegionalBoss() || Mob->Combat->GetHP() <= 0.f) continue;
         const FVector Offset = Mob->GetActorLocation() - Pawn.GetActorLocation();
         if (FVector::DotProduct(Offset.GetSafeNormal2D(), Pawn.GetActorForwardVector()) < .28 || Offset.SizeSquared2D() >= Closest) continue;
         FCollisionQueryParams Query(SCENE_QUERY_STAT(MonsterHudVisibility), false, &Pawn);

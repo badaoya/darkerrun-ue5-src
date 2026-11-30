@@ -17,8 +17,8 @@ public:
     static constexpr float CapsuleHalfHeight = 135.f;
     bool InitializeBoss();
     void Tick(float Delta) override;
-    FText CombatHint() const;
-    bool IsPhaseTwo() const { return bPhaseTwo; }
+    FText CombatHint() const override;
+    bool IsPhaseTwo() const override { return bPhaseTwo; }
     int32 GetEvadedSlams() const { return EvadedSlams; }
     int32 GetBlockedSlams() const { return BlockedSlams; }
     int32 GetLandedSlams() const { return LandedSlams; }
@@ -59,6 +59,7 @@ private:
     bool bReturningHome = false;
     bool bImpact = false;
     bool bReady = false;
+    bool bRewardRolled = false;
     bool bRewardSaved = false;
     bool bRewardPlaced = false;
 };

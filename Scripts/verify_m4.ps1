@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all','previews','forge','multistory','prison','resume','automation','m6')] [string] $Phase = 'all',
+    [ValidateSet('all','encounters','previews','forge','multistory','prison','resume','automation','m6')] [string] $Phase = 'all',
     [string] $Profile
 )
 
@@ -85,6 +85,7 @@ try {
         '-Unattended', '-NoCrashDialog', '-notraceserver', ('-UserDir="{0}"' -f $runtime)) + $ddc
     $phases = switch ($Phase) {
         all { 'forge','multistory','prison','resume' }
+        encounters { 'forge','multistory','prison','resume' }
         previews { 'preview-multistory','preview-prison' }
         automation { }
         default { $Phase }
@@ -129,7 +130,7 @@ try {
         if ($attempt.exitCode -or $attempt.residual -or -not $attempt.gpu5070 -or -not $attempt.passed -or
             $attempt.prohibited.Count -or $attempt.missingScreenshots.Count) {
             $report.errors += "$name failed. See $log."
-            if ($Phase -eq 'all') { break }
+            if ($Phase -in @('all','encounters')) { break }
             continue
         }
         if ($name.StartsWith('preview')) {

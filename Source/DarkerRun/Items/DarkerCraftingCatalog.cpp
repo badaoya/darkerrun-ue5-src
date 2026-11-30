@@ -5,11 +5,11 @@
 namespace
 {
 const FName Ore(TEXT("mat_iron_ore"));
-const FName Gold(TEXT("currency_gold"));
+const FName RecipeGold(TEXT("currency_gold"));
 const FName Damage(TEXT("attack_damage"));
 const FName Poise(TEXT("poise_damage"));
 const FName Block(TEXT("guard_poise_cost"));
-const FName Health(TEXT("max_health"));
+const FName RecipeHealth(TEXT("max_health"));
 const FName Hearth(TEXT("sigil_hearth"));
 const FName Ward(TEXT("sigil_ward"));
 
@@ -47,7 +47,7 @@ TConstArrayView<FDarkerRecipe> DarkerCrafting::Recipes()
         {TEXT("t3_frost_halberd"), 3, 7, 115, TEXT("sigil_hearth"), {}},
         {TEXT("t3_plank_shield"), 3, 6, 90, TEXT("sigil_ward"), Affix(Block, -.25f)},
         {TEXT("t3_helm"), 3, 4, 75, TEXT("sigil_ward"), {}},
-        {TEXT("t3_lord_plate"), 3, 5, 90, TEXT("sigil_ward"), Affix(Health, 30.f)},
+        {TEXT("t3_lord_plate"), 3, 5, 90, TEXT("sigil_ward"), Affix(RecipeHealth, 30.f)},
     };
     return MakeArrayView(Catalog);
 }
@@ -69,7 +69,7 @@ FString DarkerCrafting::MissingMaterials(const FDarkerRecipe& Recipe, const FDar
             Missing.Add(FString::Printf(TEXT("%s ×%d"), *DarkerItems::Name(Id), Count));
     };
     Check(Ore, Recipe.Ore);
-    Check(Gold, Recipe.Gold);
+    Check(RecipeGold, Recipe.Gold);
     if (!Recipe.Sigil.IsNone())
         Check(Recipe.Sigil, 1);
     return Missing.IsEmpty() ? FString() : TEXT("缺少 ") + FString::Join(Missing, TEXT(" · "));
@@ -95,7 +95,7 @@ bool DarkerCrafting::Forge(FDarkerInventoryState& Inventory, int32 Tier, FName P
         Candidate.Backpack.Consume(Id, Count - FromStash);
     };
     Consume(Ore, Recipe->Ore);
-    Consume(Gold, Recipe->Gold);
+    Consume(RecipeGold, Recipe->Gold);
     FDarkerItemInstance Item = DarkerItems::Create(Product);
     if (!Recipe->Sigil.IsNone())
     {
@@ -126,7 +126,7 @@ FString DarkerCrafting::AffixText(const FDarkerItemAffix& Affix)
         return FString::Printf(TEXT("削韧破防 +%.0f%%"), Affix.Value * 100.f);
     if (Affix.Id == Block)
         return FString::Printf(TEXT("盾架消耗 %.0f%%"), Affix.Value * 100.f);
-    if (Affix.Id == Health)
+    if (Affix.Id == RecipeHealth)
         return FString::Printf(TEXT("最大生命 +%.0f"), Affix.Value);
     return FString();
 }
@@ -206,7 +206,7 @@ FCombatEquipment DarkerCrafting::EquipmentBonuses(const FDarkerInventoryState& I
             if (Trait.Id == Damage) Stats.Damage *= 1.f + Trait.Value;
             if (Trait.Id == Poise) Stats.PoiseDamage *= 1.f + Trait.Value;
             if (Trait.Id == Block && Definition->bCanBlock) Stats.GuardCostMultiplier *= 1.f + Trait.Value;
-            if (Trait.Id == Health && Item.ItemId != TEXT("t3_lord_plate")) Stats.MaxHealth += Trait.Value;
+            if (Trait.Id == RecipeHealth && Item.ItemId != TEXT("t3_lord_plate")) Stats.MaxHealth += Trait.Value;
         }
     }
 

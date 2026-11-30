@@ -53,9 +53,10 @@ public:
     bool RecastBossWeapon(FName WeaponId, FString& OutError);
 #if !UE_BUILD_SHIPPING
     bool SeedM4QA(FString& Error);
+    bool SeedM7QA(FString& Error);
 #endif
 #if WITH_DEV_AUTOMATION_TESTS
-    void InitTransientForTest();
+    void InitTransientForTest(UDarkerSaveGame* Loaded = nullptr);
     UDarkerSaveGame* GetMutableProgressForTest() { return Progress; }
 #endif
 

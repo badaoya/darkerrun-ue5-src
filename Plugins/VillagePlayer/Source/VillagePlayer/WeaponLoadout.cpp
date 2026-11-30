@@ -2,14 +2,57 @@
 #include "Animation/AnimSequence.h"
 #include "CombatAttributeComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "SwordViewPose.h"
 #include "WeaponTraceComponent.h"
 
-void AVillagePlayerController::ApplyLoadout(FName MainHandItemId, FName OffHandItemId)
+namespace
 {
-    if (!Fighter || !Animation || (bLoadoutApplied && AppliedMainHand == MainHandItemId && AppliedOffHand == OffHandItemId))
+void SetInfusionAppearance(UStaticMeshComponent& Blade, FName Infusion)
+{
+    UMaterialInterface* Rim = nullptr;
+    if (!Infusion.IsNone() && Blade.GetStaticMesh())
+    {
+        const FString Name = TEXT("MI_M7Infusion_") + Infusion.ToString();
+        Rim = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(
+            TEXT("/Game/FantasyWeapons/Materials/%s.%s"), *Name, *Name));
+    }
+    Blade.EmptyOverrideMaterials();
+    Blade.bDisallowNanite = Rim != nullptr;
+    Blade.SetOverlayMaterial(Rim);
+    if (!Rim) return;
+
+    // The curated blades can carry a low emissive tint on the steel itself, in addition to the rim.
+    FLinearColor Color;
+    if (!Rim->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("RimColor")), Color)) return;
+    for (int32 Slot = 0; Slot < Blade.GetNumMaterials(); ++Slot)
+    {
+        const auto* Original = Blade.GetMaterial(Slot);
+        if (!Original || Original->GetFName() != TEXT("MI_M7ForgedSteel")) continue;
+        if (auto* Steel = Blade.CreateDynamicMaterialInstance(Slot))
+        {
+            Steel->SetVectorParameterValue(TEXT("FinishColor"), FLinearColor(.12f, .12f, .12f) + Color * .42f);
+            Steel->SetVectorParameterValue(TEXT("InfusionEmission"), Color * .48f);
+        }
+    }
+}
+}
+
+void AVillagePlayerController::ApplyLoadout(FName MainHandItemId, FName OffHandItemId, FName InfusionAppearance)
+{
+    if (!Fighter || !Animation) return;
+    const bool bChangeAppearance = !bLoadoutApplied || AppliedInfusionAppearance != InfusionAppearance
+        || AppliedMainHand != MainHandItemId;
+    if (bLoadoutApplied && AppliedMainHand == MainHandItemId && AppliedOffHand == OffHandItemId)
+    {
+        if (bChangeAppearance) SetInfusionAppearance(*Fighter->Blade, InfusionAppearance);
+        AppliedInfusionAppearance = InfusionAppearance;
         return;
+    }
     UWeaponAnimProfile* Next = nullptr;
     if (!MainHandItemId.IsNone())
     {
@@ -30,6 +73,7 @@ void AVillagePlayerController::ApplyLoadout(FName MainHandItemId, FName OffHandI
     auto* ShieldOnly = WeaponProfiles.FindRef(TEXT("t1_iron_sword")).Get();
     if (!OffHandItemId.IsNone()) Fighter->MountShield(OffHandItemId);
     Fighter->MountWeapon(Next, !OffHandItemId.IsNone(), ShieldOnly);
+    if (bChangeAppearance) SetInfusionAppearance(*Fighter->Blade, InfusionAppearance);
     if (bShowSwitch)
     {
         UAnimSequence* Switch = nullptr;
@@ -43,6 +87,7 @@ void AVillagePlayerController::ApplyLoadout(FName MainHandItemId, FName OffHandI
     }
     AppliedMainHand = MainHandItemId;
     AppliedOffHand = OffHandItemId;
+    AppliedInfusionAppearance = InfusionAppearance;
     bLoadoutApplied = true;
 }
 

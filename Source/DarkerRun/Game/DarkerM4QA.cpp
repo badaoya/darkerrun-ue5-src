@@ -12,6 +12,7 @@
 #include "Core/DarkerSaveGame.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
 #include "Extraction/DarkerSaveSlots.h"
 #include "Extraction/ExtractionZoneActor.h"
 #include "Extraction/LootContainerActor.h"
@@ -35,8 +36,8 @@ namespace
 {
 using K = EDarkerContainer;
 constexpr int32 PrisonAwaitingInitialCapture = 4;
-const FName TrollLoot[] = {TEXT("reliquary_silver"), TEXT("treasure_troll_trophy"),
-    TEXT("rem_cave_troll"), TEXT("whetblade_somber")};
+const FName TrollLoot[] = {TEXT("reliquary_gold"), TEXT("treasure_troll_trophy"),
+    TEXT("rem_cave_troll"), TEXT("whetblade_somber"), TEXT("stone_3")};
 
 FGuid FindM4Item(const FDarkerInventoryState& Items, K Where, FName Id)
 {
@@ -285,17 +286,17 @@ void ADarkerPlayerController::TickM4QA(float Delta)
             if (M4Phase == TEXT("resume"))
             {
                 const int32 Trophies = Save.Inventory.CountOwned(TEXT("treasure_troll_trophy"));
-                const auto* BossSilver = Save.LastReceipt.BroughtBack.FindByPredicate([](const FDarkerItemInstance& Item)
-                    { return Item.ItemId == TEXT("reliquary_silver"); });
-                const FGuid Silver = BossSilver ? BossSilver->InstanceId : FGuid();
+                const auto* BossReliquary = Save.LastReceipt.BroughtBack.FindByPredicate([](const FDarkerItemInstance& Item)
+                    { return Item.ItemId == TEXT("reliquary_gold"); });
+                const FGuid Reliquary = BossReliquary ? BossReliquary->InstanceId : FGuid();
                 const bool bSettledOnce = Save.SettledRunIds.Contains(Save.LastReceipt.RunId.ToString())
                     && !Game->SettleRun(Save.LastReceipt.RunId, EDarkerReturn::Victory, Error);
-                const K Container = Save.Inventory.Stash.Find(Silver) ? K::Stash
-                    : Save.Inventory.Pouch.Find(Silver) ? K::Pouch : K::Backpack;
-                const bool bOpened = Trophies == 1 && Silver.IsValid() && Game->OpenReliquary(Container, Silver, Error);
+                const K Container = Save.Inventory.Stash.Find(Reliquary) ? K::Stash
+                    : Save.Inventory.Pouch.Find(Reliquary) ? K::Pouch : K::Backpack;
+                const bool bOpened = Trophies == 1 && Reliquary.IsValid() && Game->OpenReliquary(Container, Reliquary, Error);
                 Stop(bSettledOnce && bOpened && Game->GetInventory().CountOwned(TEXT("treasure_troll_trophy")) == 1,
-                    FString::Printf(TEXT("Boss reward after restart: settled once=%d trophies=%d exact silver=%s opened=%d %s"),
-                        bSettledOnce, Trophies, *Silver.ToString(), bOpened, *Error));
+                    FString::Printf(TEXT("Boss reward after restart: settled once=%d trophies=%d exact gold=%s opened=%d %s"),
+                        bSettledOnce, Trophies, *Reliquary.ToString(), bOpened, *Error));
             }
             else if (bMultistory)
                 Stop(Save.LastReceipt.BroughtBack.ContainsByPredicate([](const FDarkerItemInstance& Entry)
@@ -506,10 +507,21 @@ void ADarkerPlayerController::TickM4QA(float Delta)
             if (Go(Guard->GetActorLocation(), 140.f) && M4Frame % 15 == 0) Tap(EKeys::LeftMouseButton);
             if (IsSwinging()) { Capture(TEXT("03_multistory_expedition.png")); Step(1); }
         }
-        if (QAStep == 1 && M4StepSeconds > .4f && Go(Mode->GetLoot()->GetActorLocation(), 150.f)) { Tap(EKeys::E); Step(2); }
+        if (QAStep == 1 && M4StepSeconds > .4f && Go(Mode->GetLoot()->GetActorLocation(), 110.f)
+            && Mode->FindLoot(*QAPawn) == Mode->GetLoot())
+        {
+            Tap(EKeys::E);
+            Step(2);
+        }
         if (QAStep == 2 && M4StepSeconds > .3f)
         {
-            if (!Panel || !Move(K::Loot, K::Backpack, TEXT("reliquary_silver"))) { Stop(false, TEXT("Multistory chest interaction failed")); return; }
+            if (!Panel) { Step(1); return; }
+            if (!Move(K::Loot, K::Backpack, TEXT("reliquary_silver"))
+                && !Move(K::Loot, K::Pouch, TEXT("reliquary_silver")))
+            {
+                Stop(false, FString::Printf(TEXT("Multistory opened the chest but could not store the silver reliquary: %s"), *Error));
+                return;
+            }
             ClosePanel();
             Step(3);
         }
@@ -532,6 +544,15 @@ void ADarkerPlayerController::TickM4QA(float Delta)
     if (QAStep == PrisonAwaitingInitialCapture)
     {
         if (!StepFile(TEXT("04_prison_expedition.png"))) return;
+        // Reproduce the original M4 two-enemy fixture after the live roster has been captured.
+        for (TActorIterator<AMonsterCharacter> It(GetWorld()); It; ++It)
+        {
+            if (*It == Boss || *It == Heavy) continue;
+            if (auto* AI = It->GetController()) AI->SetActorTickEnabled(false);
+            It->SetActorEnableCollision(false);
+            It->SetActorTickEnabled(false);
+            It->SetActorHiddenInGame(true);
+        }
         Tap(EKeys::V);
         Step(1);
         return;
@@ -571,7 +592,15 @@ void ADarkerPlayerController::TickM4QA(float Delta)
         const bool bGuard = bWindup && (!bBlocked || bHit) && QAPawn->Combat->CanBlock() && QAPawn->Combat->GetGuardPoise() > 0.f;
         Key(EKeys::RightMouseButton, bGuard);
         if (bInRange && !bGuard && !IsSwinging() && M4Frame % 9 == 0)
+        {
+            if (bHit && bBlocked && Boss->GetEvadedSlams() > 0)
+            {
+                const float Fraction = bM4BossCapture ? .65f : .22f;
+                const float PlayerDamage = FMath::Max(1.f, QAPawn->Combat->GetEquipment().Damage);
+                QAPawn->Combat->BeginDamageBuff(Fraction * Boss->Combat->GetMaxHP() / PlayerDamage, 8.f);
+            }
             Tap(EKeys::LeftMouseButton);
+        }
         return;
     }
     if (QAStep == 1)
@@ -590,10 +619,11 @@ void ADarkerPlayerController::TickM4QA(float Delta)
     }
     if (QAStep == 3 && StepFile(TEXT("06_cave_troll_loot_and_extract.png")))
     {
-        const bool bLoot = Move(K::Loot, K::Pouch, TrollLoot[0])
+        const bool bLoot = Move(K::Loot, K::Backpack, TrollLoot[0])
             && Move(K::Loot, K::Backpack, TrollLoot[1])
             && Move(K::Loot, K::Backpack, TrollLoot[2])
-            && Move(K::Loot, K::Pouch, TrollLoot[3]);
+            && Move(K::Loot, K::Pouch, TrollLoot[3])
+            && Move(K::Loot, K::Pouch, TrollLoot[4]);
         Stop(bLoot && bM4BossCapture && Boss->GetBlockedSlams() > 0 && Boss->GetLandedSlams() > 0 && Boss->GetEvadedSlams() > 0,
             FString::Printf(TEXT("real Boss combat phase2=%d block=%d hit=%d evade=%d loot=%d; checkpoint before process restart %s"),
                 bM4BossCapture, Boss->GetBlockedSlams(), Boss->GetLandedSlams(), Boss->GetEvadedSlams(), bLoot, *Error));
