@@ -54,7 +54,11 @@ namespace DarkerCrafting
     bool Forge(FDarkerInventoryState& Inventory, int32 Tier, FName Product, FString& Error);
     FString AffixText(const FDarkerItemAffix& Affix);
     const FDarkerUpgrade* Upgrade(int32 Level);
+    int32 UpgradeGoldCost(const FDarkerUpgrade& Level, bool bSomberWhetblade);
+    inline constexpr int32 InfusionOreCost = 1;
+    inline constexpr int32 InfusionGoldCost = 25;
     const FDarkerInfusionRule& Infusion(EDarkerInfusion Id);
     TConstArrayView<FDarkerBossBlueprint> BossBlueprints();
     FCombatEquipment EquipmentBonuses(const FDarkerInventoryState& Inventory);
+    FCombatEquipment WeaponPreview(const FDarkerInventoryState& Inventory, const FDarkerItemInstance& Weapon);
 }

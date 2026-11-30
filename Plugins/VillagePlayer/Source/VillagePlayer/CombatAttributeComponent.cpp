@@ -7,7 +7,6 @@
 namespace
 {
 constexpr float GuardArcDot = .35f;
-constexpr float StatusThreshold = 100.f;
 constexpr float RotDuration = 18.f;
 constexpr float RotTickInterval = .25f;
 }

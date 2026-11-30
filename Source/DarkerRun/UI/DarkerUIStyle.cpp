@@ -2,6 +2,7 @@
 #include "Items/DarkerItemCatalog.h"
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Brushes/SlateColorBrush.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/ButtonSlot.h"
@@ -19,15 +20,22 @@
 
 namespace DarkerUI
 {
-const FLinearColor Obsidian = FLinearColor::FromSRGBColor(FColor(0x0B, 0x0A, 0x0C, 0xEE));
-const FLinearColor Iron = FLinearColor::FromSRGBColor(FColor(0x16, 0x14, 0x18, 0xE6));
-const FLinearColor Gold = FLinearColor::FromSRGBColor(FColor(0xD4, 0xAF, 0x6A));
-const FLinearColor BrightGold = FLinearColor::FromSRGBColor(FColor(0xF2, 0xD6, 0x94));
-const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(0xEF, 0xE5, 0xCE));
-const FLinearColor Muted = FLinearColor::FromSRGBColor(FColor(0x9E, 0x92, 0x7E));
-const FLinearColor Health = FLinearColor::FromSRGBColor(FColor(0xB8, 0x29, 0x2F));
-const FLinearColor Stamina = FLinearColor::FromSRGBColor(FColor(0xD4, 0x95, 0x35));
-const FLinearColor Crimson = FLinearColor::FromSRGBColor(FColor(0xC8, 0x3A, 0x32));
+FLinearColor Hex(uint32 RGB, uint8 Alpha)
+{
+    return FLinearColor::FromSRGBColor(FColor((RGB >> 16) & 255, (RGB >> 8) & 255, RGB & 255, Alpha));
+}
+
+const FLinearColor Obsidian = Hex(0x0a0908, 235);
+const FLinearColor Iron = Hex(0x080706, 230);
+const FLinearColor Gold = Hex(0x8a7448);
+const FLinearColor BrightGold = Hex(0xc9b27a);
+const FLinearColor PaleGold = Hex(0xe5d8b8);
+const FLinearColor Hairline = Hex(0xc9b27a, 87);
+const FLinearColor Ink = Hex(0xe6dfd1);
+const FLinearColor Muted = Hex(0xa89f8f);
+const FLinearColor Health = Hex(0xb3261e);
+const FLinearColor DamageTrail = Hex(0xd6ba6b);
+const FLinearColor Crimson = Hex(0xc44a3f);
 
 namespace
 {
@@ -110,21 +118,6 @@ UTexture2D* LoadThemeTexture(const TCHAR* Name)
     return nullptr;
 }
 
-FSlateBrush BoxBrush(const TCHAR* TextureName, float Margin, FLinearColor Tint)
-{
-    if (UTexture2D* Texture = LoadThemeTexture(TextureName))
-    {
-        FSlateBrush Brush;
-        Brush.SetResourceObject(Texture);
-        Brush.ImageSize = FVector2D(Texture->GetSizeX(), Texture->GetSizeY());
-        Brush.DrawAs = ESlateBrushDrawType::Box;
-        Brush.Margin = FMargin(Margin);
-        Brush.TintColor = FSlateColor(Tint);
-        return Brush;
-    }
-    return FSlateRoundedBoxBrush(Obsidian, 4.f, Gold, 1.5f);
-}
-
 FSlateBrush ImageBrush(const TCHAR* TextureName, FVector2D Size, FLinearColor Tint)
 {
     if (UTexture2D* Texture = LoadThemeTexture(TextureName))
@@ -143,7 +136,7 @@ UTextBlock* DisplayText(UWidgetTree& Tree, const FString& Label, float Size, FLi
 {
     auto* Widget = Tree.ConstructWidget<UTextBlock>();
     Widget->SetText(FText::FromString(Label));
-    Widget->SetFont(DisplayFont(Size));
+    Widget->SetFont(DisplayFont(Size * .75f));
     Widget->SetColorAndOpacity(FSlateColor(Color));
     Widget->SetShadowOffset(FVector2D(1.5f, 2.0f));
     Widget->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.90f));
@@ -154,7 +147,7 @@ UTextBlock* Text(UWidgetTree& Tree, const FString& Label, float Size, FLinearCol
 {
     auto* Widget = Tree.ConstructWidget<UTextBlock>();
     Widget->SetText(FText::FromString(Label));
-    Widget->SetFont(BodyFont(Size));
+    Widget->SetFont(BodyFont(Size * .75f));
     Widget->SetColorAndOpacity(FSlateColor(Color));
     Widget->SetShadowOffset(FVector2D(1.0f, 1.4f));
     Widget->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.80f));
@@ -163,32 +156,23 @@ UTextBlock* Text(UWidgetTree& Tree, const FString& Label, float Size, FLinearCol
 
 UBorder* ObsidianPanel(UWidgetTree& Tree, FMargin Padding)
 {
-    auto* Widget = Tree.ConstructWidget<UBorder>();
-    Widget->SetBrush(BoxBrush(TEXT("T_UI_Panel_Obsidian"), 0.16f));
-    Widget->SetPadding(Padding);
-    return Widget;
+    return Frame(Tree, Padding, Obsidian, Hairline);
 }
 
 UBorder* InsetPanel(UWidgetTree& Tree, FMargin Padding, FLinearColor Tint)
 {
-    auto* Widget = Tree.ConstructWidget<UBorder>();
-    Widget->SetBrush(BoxBrush(TEXT("T_UI_Panel_Inset"), 0.20f, Tint));
-    Widget->SetPadding(Padding);
-    return Widget;
+    return Frame(Tree, Padding, Iron * Tint, Hairline * Tint);
 }
 
 UBorder* RibbonFrame(UWidgetTree& Tree, FMargin Padding, FLinearColor Tint)
 {
-    auto* Widget = Tree.ConstructWidget<UBorder>();
-    Widget->SetBrush(ImageBrush(TEXT("T_UI_Ribbon_Fade"), FVector2D::ZeroVector, Tint));
-    Widget->SetPadding(Padding);
-    return Widget;
+    return Frame(Tree, Padding, Hex(0x0a0908, 208) * Tint, Hairline * Tint);
 }
 
 UBorder* Frame(UWidgetTree& Tree, FMargin Padding, FLinearColor Fill, FLinearColor Outline, float Radius)
 {
     auto* Widget = Tree.ConstructWidget<UBorder>();
-    Widget->SetBrush(FSlateRoundedBoxBrush(Fill, Radius, Outline, 1.5f));
+    Widget->SetBrush(FSlateRoundedBoxBrush(Fill, Radius, Outline, 1.f));
     Widget->SetPadding(Padding);
     return Widget;
 }
@@ -197,24 +181,29 @@ UWidget* FiligreeDivider(UWidgetTree& Tree, float Height)
 {
     auto* Box = Tree.ConstructWidget<USizeBox>();
     Box->SetHeightOverride(Height);
-    auto* Img = Tree.ConstructWidget<UImage>();
-    Img->SetBrush(ImageBrush(TEXT("T_UI_Divider_Filigree")));
-    Img->SetVisibility(ESlateVisibility::HitTestInvisible);
-    Box->AddChild(Img);
+    auto* Overlay = Tree.ConstructWidget<UOverlay>();
+    Box->AddChild(Overlay);
+    auto* Line = Tree.ConstructWidget<USizeBox>();
+    Line->SetHeightOverride(1.f);
+    auto* Stroke = Tree.ConstructWidget<UImage>();
+    Stroke->SetBrush(FSlateColorBrush(Hairline));
+    Line->AddChild(Stroke);
+    auto* LineSlot = Overlay->AddChildToOverlay(Line);
+    LineSlot->SetHorizontalAlignment(HAlign_Fill);
+    LineSlot->SetVerticalAlignment(VAlign_Center);
+    auto* Mark = DisplayText(Tree, TEXT("◆"), 9.f, BrightGold);
+    auto* MarkSlot = Overlay->AddChildToOverlay(Mark);
+    MarkSlot->SetHorizontalAlignment(HAlign_Center);
+    MarkSlot->SetVerticalAlignment(VAlign_Center);
+    Box->SetVisibility(ESlateVisibility::HitTestInvisible);
     return Box;
 }
 
 UWidget* HeaderBanner(UWidgetTree& Tree, const FString& TitleText, float FontSize, FLinearColor Color)
 {
-    auto* Banner = Tree.ConstructWidget<UBorder>();
-    Banner->SetBrush(ImageBrush(TEXT("T_UI_Header_Banner")));
-    Banner->SetPadding(FMargin(28.f, 9.f));
-    Banner->SetHorizontalAlignment(HAlign_Center);
-    Banner->SetVerticalAlignment(VAlign_Center);
     auto* Label = DisplayText(Tree, TitleText, FontSize, Color);
     Label->SetJustification(ETextJustify::Center);
-    Banner->AddChild(Label);
-    return Banner;
+    return Label;
 }
 
 UWidget* ItemIconTile(UWidgetTree& Tree, FName ItemId, float SizePx, bool bShowRarityFrame)
@@ -231,7 +220,7 @@ UWidget* ItemIconTile(UWidgetTree& Tree, FName ItemId, float SizePx, bool bShowR
     {
         const FLinearColor Rarity = Def ? DarkerItems::RarityColor(Def->Rarity) : Muted;
         auto* Back = Tree.ConstructWidget<UBorder>();
-        Back->SetBrush(ImageBrush(TEXT("T_UI_Tile_Glow"), FVector2D(SizePx, SizePx), Rarity * 0.80f));
+        Back->SetBrush(FSlateRoundedBoxBrush(Iron, 0.f, Rarity, 1.f));
         auto* BackSlot = Root->AddChildToOverlay(Back);
         BackSlot->SetHorizontalAlignment(HAlign_Fill);
         BackSlot->SetVerticalAlignment(VAlign_Fill);
@@ -273,24 +262,93 @@ UWidget* ItemIconTile(UWidgetTree& Tree, FName ItemId, float SizePx, bool bShowR
     return Box;
 }
 
+FString InfusionName(EDarkerInfusion Infusion)
+{
+    static const TCHAR* Labels[] = {TEXT("标准"), TEXT("厚重"), TEXT("锋利"), TEXT("鲜血"), TEXT("寒冷")};
+    return Labels[static_cast<int32>(Infusion)];
+}
+
+FLinearColor InfusionColor(EDarkerInfusion Infusion)
+{
+    static const uint32 Colors[] = {0xc8c2b4, 0xc0a480, 0x9eb8c3, 0xd15a55, 0x6eb3dc};
+    return Hex(Colors[static_cast<int32>(Infusion)]);
+}
+
+FString StatusName(ECombatStatus Status)
+{
+    static const TCHAR* Labels[] = {TEXT("无"), TEXT("出血"), TEXT("冻伤"), TEXT("猩红腐败")};
+    return Labels[static_cast<int32>(Status)];
+}
+
+FLinearColor StatusColor(ECombatStatus Status)
+{
+    static const uint32 Colors[] = {0xa89f8f, 0xb82d2a, 0x6eb3dc, 0xc46a38};
+    return Hex(Colors[static_cast<int32>(Status)]);
+}
+
+FString Encumbrance(float Kg)
+{
+    return Kg < 14.f ? TEXT("轻载") : Kg > 24.f ? TEXT("沉重") : TEXT("适中");
+}
+
+FString ItemTitle(const FDarkerItemInstance& Item)
+{
+    FString Title = DarkerItems::Name(Item.ItemId);
+    if (Item.Infusion != EDarkerInfusion::Standard)
+        Title = InfusionName(Item.Infusion) + TEXT(" · ") + Title;
+    if (Item.UpgradeLevel > 0)
+        Title += FString::Printf(TEXT(" +%d"), Item.UpgradeLevel);
+    return Title;
+}
+
+void SetTooltip(UWidgetTree& Tree, UWidget& Target, const FString& Message)
+{
+    if (Message.IsEmpty())
+    {
+        Target.SetToolTip(nullptr);
+        return;
+    }
+    if (auto* Tip = Cast<UBorder>(Target.GetToolTip()))
+    {
+        CastChecked<UTextBlock>(Tip->GetContent())->SetText(FText::FromString(Message));
+        return;
+    }
+    auto* Tip = Frame(Tree, FMargin(12,8), Obsidian, Gold);
+    auto* Body = Text(Tree, Message, 13, Ink);
+    Body->SetWrapTextAt(320);
+    Tip->AddChild(Body);
+    Target.SetToolTip(Tip);
+}
+
+void ItemBadges(UWidgetTree& Tree, UOverlay& Overlay, const FDarkerItemInstance& Item)
+{
+    auto AddBadge = [&](const FString& Label, FLinearColor Color, EHorizontalAlignment X, EVerticalAlignment Y)
+    {
+        auto* Back = Frame(Tree, FMargin(3.f, 0.f), Iron, Hairline);
+        Back->AddChild(Text(Tree, Label, 10.f, Color));
+        auto* Slot = Overlay.AddChildToOverlay(Back);
+        Slot->SetHorizontalAlignment(X);
+        Slot->SetVerticalAlignment(Y);
+        Slot->SetPadding(FMargin(2.f));
+    };
+    if (Item.UpgradeLevel > 0)
+        AddBadge(FString::Printf(TEXT("+%d"), Item.UpgradeLevel), PaleGold, HAlign_Right, VAlign_Top);
+    if (Item.Infusion != EDarkerInfusion::Standard)
+        AddBadge(InfusionName(Item.Infusion), InfusionColor(Item.Infusion), HAlign_Left, VAlign_Bottom);
+    const auto* Definition = DarkerItems::Find(Item.ItemId);
+    if (Item.StackCount > 1 || (Definition && Definition->MaxStack > 1))
+        AddBadge(FString::FromInt(Item.StackCount), Ink, HAlign_Right, VAlign_Bottom);
+}
+
 FButtonStyle ButtonStyle(bool bPrimary, bool bSelected, bool bDanger)
 {
-    const TCHAR* NormalTex = bDanger ? TEXT("T_UI_Btn_Crimson_Normal")
-        : (bPrimary ? TEXT("T_UI_Btn_Gold_Normal")
-        : (bSelected ? TEXT("T_UI_Btn_Iron_Hover") : TEXT("T_UI_Btn_Iron_Normal")));
-    const TCHAR* HoverTex = bDanger ? TEXT("T_UI_Btn_Crimson_Hover")
-        : (bPrimary ? TEXT("T_UI_Btn_Gold_Hover") : TEXT("T_UI_Btn_Iron_Hover"));
-    const TCHAR* PressedTex = bDanger ? TEXT("T_UI_Btn_Crimson_Normal")
-        : (bPrimary ? TEXT("T_UI_Btn_Gold_Pressed") : TEXT("T_UI_Btn_Iron_Pressed"));
-    const TCHAR* DisabledTex = bPrimary ? TEXT("T_UI_Btn_Gold_Pressed") : TEXT("T_UI_Btn_Iron_Pressed");
-    const FLinearColor DisabledTint = bPrimary ? FLinearColor(0.58f, 0.52f, 0.44f, 0.78f)
-        : FLinearColor(0.55f, 0.52f, 0.50f, 0.72f);
-
+    const FLinearColor Edge = bDanger ? Crimson : bSelected ? BrightGold : bPrimary ? Gold : Hairline;
+    auto Brush = [](FLinearColor Fill, FLinearColor Outline) { return FSlateRoundedBoxBrush(Fill, 0.f, Outline, 1.f); };
     return FButtonStyle()
-        .SetNormal(BoxBrush(NormalTex, 0.16f))
-        .SetHovered(BoxBrush(HoverTex, 0.16f))
-        .SetPressed(BoxBrush(PressedTex, 0.16f))
-        .SetDisabled(BoxBrush(DisabledTex, 0.16f, DisabledTint))
+        .SetNormal(Brush(Hex(bSelected ? 0x292219 : bPrimary ? 0x201a11 : 0x0a0908, 235), Edge))
+        .SetHovered(Brush(Hex(bDanger ? 0x391713 : 0x302719, 245), bDanger ? Crimson : BrightGold))
+        .SetPressed(Brush(Hex(bDanger ? 0x461a17 : 0x382d1d), Edge))
+        .SetDisabled(Brush(bSelected ? Hex(0x292219,235) : Iron, bSelected ? Gold : Hairline * .45f))
         .SetNormalPadding(FMargin(1.f))
         .SetPressedPadding(FMargin(1.f, 2.f, 1.f, 0.f));
 }
@@ -299,15 +357,8 @@ UButton* Button(UWidgetTree& Tree, const FString& Label, bool bPrimary, bool bDa
 {
     auto* Widget = Tree.ConstructWidget<UButton>();
     Widget->SetStyle(ButtonStyle(bPrimary, false, bDanger));
-    const FLinearColor TextColor = bPrimary ? FLinearColor(0.06f, 0.04f, 0.02f) : Ink;
-    auto* LabelWidget = DisplayText(Tree, Label, 15.f, TextColor);
-    if (bPrimary)
-    {
-        LabelWidget->SetShadowOffset(FVector2D(0.5f, 1.f));
-        LabelWidget->SetShadowColorAndOpacity(FLinearColor(1.f, 0.92f, 0.72f, 0.35f));
-    }
-    auto* Slot = CastChecked<UButtonSlot>(Widget->AddChild(LabelWidget));
-    Slot->SetPadding(FMargin(22.f, 9.f));
+    auto* Slot = CastChecked<UButtonSlot>(Widget->AddChild(DisplayText(Tree, Label, 15.f, bPrimary ? PaleGold : Ink)));
+    Slot->SetPadding(FMargin(16.f, 8.f));
     Slot->SetHorizontalAlignment(HAlign_Center);
     Slot->SetVerticalAlignment(VAlign_Center);
     return Widget;
@@ -315,28 +366,18 @@ UButton* Button(UWidgetTree& Tree, const FString& Label, bool bPrimary, bool bDa
 
 FProgressBarStyle BarStyle(FLinearColor Fill)
 {
-    const bool bIsHealth = Fill.R > Fill.G * 1.6f;
-    const bool bIsGold = Fill.R > 0.75f && Fill.G > 0.60f;
-    return TexturedBarStyle(bIsHealth ? TEXT("T_UI_Bar_Fill_Health")
-        : (bIsGold ? TEXT("T_UI_Bar_Fill_Gold") : TEXT("T_UI_Bar_Fill_Stamina")));
-}
-
-FProgressBarStyle TexturedBarStyle(const TCHAR* FillTextureName)
-{
     FSlateBrush Empty;
     Empty.DrawAs = ESlateBrushDrawType::NoDrawType;
-    return FProgressBarStyle()
-        .SetBackgroundImage(Empty)
-        .SetFillImage(ImageBrush(FillTextureName));
+    return FProgressBarStyle().SetBackgroundImage(Empty).SetFillImage(FSlateRoundedBoxBrush(Fill, 0.f));
 }
 
 FString TierName(int32 Tier)
 {
     switch (Tier)
     {
-    case 2: return TEXT("Lv2 石砌铁匠铺");
-    case 3: return TEXT("Lv3 秘铸密室");
-    default: return TEXT("Lv1 简陋营地");
+    case 2: return TEXT("Lv2 精钢锻室");
+    case 3: return TEXT("Lv3 铭纹圣域");
+    default: return TEXT("Lv1 石炉初燃");
     }
 }
 

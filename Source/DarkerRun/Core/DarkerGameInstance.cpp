@@ -50,7 +50,16 @@ void UDarkerGameInstance::Init()
     const bool bM3QA = FParse::Param(Command, TEXT("DarkerM3QA"));
     const bool bM4QA = FParse::Param(Command, TEXT("DarkerM4QA"));
     const bool bM7QA = FParse::Param(Command, TEXT("DarkerM7QA"));
-    if (bM7QA)
+    if (FParse::Param(Command, TEXT("DarkerM8QA")))
+    {
+        FString Profile;
+        if (FParse::Value(Command, TEXT("M8Profile="), Profile)
+            && Profile.StartsWith(TEXT("m8-")) && FPaths::GetCleanFilename(Profile) == Profile
+            && FPaths::MakeValidFileName(Profile) == Profile)
+            SaveDirectory = FPaths::ProjectSavedDir() / TEXT("M8/Profiles") / Profile;
+        else bTransient = true;
+    }
+    else if (bM7QA)
     {
         FString Profile;
         if (FParse::Value(Command, TEXT("M7Profile="), Profile)
@@ -514,8 +523,8 @@ bool UDarkerGameInstance::UpgradeItem(FGuid InstanceId, FString& OutError)
         OutError = TEXT("武器或营地等级不满足强化条件。");
         return false;
     }
-    const int32 Gold = Entry->Item.UpgradeLevel >= 3 && Candidate->UnlockedWhetblades.Contains(TEXT("whetblade_somber"))
-        ? Level->Gold * 3 / 4 : Level->Gold;
+    const int32 Gold = DarkerCrafting::UpgradeGoldCost(*Level,
+        Candidate->UnlockedWhetblades.Contains(TEXT("whetblade_somber")));
     // Cost removal can invalidate pointers into the weapon's container.
     if (!PayForgeCost(Inventory, Level->Stone, Level->StoneCount) || !PayForgeCost(Inventory, TEXT("currency_gold"), Gold))
     {
@@ -542,9 +551,10 @@ bool UDarkerGameInstance::InfuseItem(FGuid InstanceId, EDarkerInfusion NewInfusi
         OutError = TEXT("当前武器、砥石或营地等级不满足质变条件。");
         return false;
     }
-    if (!PayForgeCost(Inventory, TEXT("mat_iron_ore"), 1) || !PayForgeCost(Inventory, TEXT("currency_gold"), 25))
+    if (!PayForgeCost(Inventory, TEXT("mat_iron_ore"), DarkerCrafting::InfusionOreCost)
+        || !PayForgeCost(Inventory, TEXT("currency_gold"), DarkerCrafting::InfusionGoldCost))
     {
-        OutError = TEXT("质变需要 1 铁矿和 25 金币。");
+        OutError = FString::Printf(TEXT("质变需要 %d 铁矿和 %d 金币。"), DarkerCrafting::InfusionOreCost, DarkerCrafting::InfusionGoldCost);
         return false;
     }
     FindOwnedEntry(Inventory, InstanceId, Container)->Item.Infusion = NewInfusion;
@@ -644,6 +654,54 @@ bool UDarkerGameInstance::SeedM7QA(FString& Error)
     Weapon.Infusion = EDarkerInfusion::Frost;
     if (!Inventory.Equipment.Insert(Weapon)) return false;
     ++Inventory.Equipment.Version;
+    return Commit(Candidate, Error);
+}
+bool UDarkerGameInstance::SeedM8QA(FString& Error)
+{
+    if (!FParse::Param(FCommandLine::Get(), TEXT("DarkerM8QA")) || CurrentMap != EDarkerMap::Hideout
+        || Progress->ActiveRun.IsActive() || Progress->Generation > 1)
+    {
+        Error = TEXT("M8 fixture requires a fresh QA profile in Hideout.");
+        return false;
+    }
+    auto* Candidate = CopyProgress();
+    auto& Inventory = Candidate->Inventory;
+    Inventory.Equipment.Entries.Reset();
+    auto Weapon = DarkerItems::Create(TEXT("t2_blood_curved"));
+    if (FParse::Param(FCommandLine::Get(), TEXT("M8Combat")))
+    {
+        Weapon.UpgradeLevel = 3;
+        Weapon.Infusion = EDarkerInfusion::Blood;
+        Candidate->HideoutTier = 3;
+        Inventory.Pouch.Dimensions = Candidate->GetSafePouchDimensions();
+    }
+    if (!Inventory.Equipment.Insert(Weapon)) return false;
+    const FName Gear[] = {TEXT("t1_round_shield"), TEXT("t2_helm"), TEXT("t3_lord_plate"), TEXT("t2_gauntlets"),
+        TEXT("t2_greaves"), TEXT("tali_warrior_shard"), TEXT("tali_troll_blood")};
+    for (const auto Id : Gear)
+        if (!Inventory.Equipment.Insert(DarkerItems::Create(Id))) return false;
+    const FDarkerItemYield Stock[] = {
+        {TEXT("currency_gold"), 900}, {TEXT("currency_gold"), 900}, {TEXT("currency_gold"), 900},
+        {TEXT("sigil_hearth"), 8}, {TEXT("sigil_ward"), 3}, {TEXT("mat_iron_ore"), 20}, {TEXT("mat_iron_ore"), 20},
+        {TEXT("stone_1"), 8}, {TEXT("stone_2"), 8}, {TEXT("stone_3"), 8}, {TEXT("rem_tomb_knight"), 1}, {TEXT("rem_blood_prelate"), 1},
+        {TEXT("whetblade_iron"), 1}, {TEXT("whetblade_blood"), 1}, {TEXT("whetblade_frost"), 1}, {TEXT("whetblade_somber"), 1},
+        {TEXT("reliquary_gold"), 1}, {TEXT("boss_blood_mask"), 1}, {TEXT("treasure_ghost_crown"), 1},
+    };
+    for (const auto& Stack : Stock)
+        if (!Inventory.Stash.Insert(DarkerItems::Create(Stack.ItemId, Stack.Count)))
+        {
+            Error = FString::Printf(TEXT("M8 stock does not fit: %s"), *Stack.ItemId.ToString());
+            return false;
+        }
+    if (!Inventory.Backpack.Insert(DarkerItems::Create(TEXT("cons_crimson_flask"), 3))
+        || !Inventory.Backpack.Insert(DarkerItems::Create(TEXT("reliquary_iron")))
+        || !Inventory.Backpack.Insert(DarkerItems::Create(TEXT("t1_buckler")))
+        || !Inventory.Pouch.Insert(DarkerItems::Create(TEXT("stone_2"), 2)))
+        return false;
+    ++Inventory.Equipment.Version;
+    ++Inventory.Backpack.Version;
+    ++Inventory.Stash.Version;
+    ++Inventory.Pouch.Version;
     return Commit(Candidate, Error);
 }
 #endif

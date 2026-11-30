@@ -386,14 +386,11 @@ const TArray<FDarkerItemYield>& DarkerItems::HideoutOpenOutputs(const FDarkerIte
 
 FLinearColor DarkerItems::RarityColor(R Rarity)
 {
-    switch (Rarity)
-    {
-    case R::Uncommon: return FLinearColor(.37f,.54f,.30f);
-    case R::Rare: return FLinearColor(.36f,.57f,.73f);
-    case R::Legendary: return FLinearColor(.83f, .65f, .30f);
-    case R::Epic: return FLinearColor(.63f,.45f,.76f);
-    default: return FLinearColor(.62f,.56f,.43f);
-    }
+    static const FColor Colors[] = {
+        FColor(0xc8, 0xc2, 0xb4), FColor(0x6f, 0x8f, 0xa8), FColor(0x9b, 0x7e, 0xc4),
+        FColor(0xd4, 0xab, 0x54), FColor(0xe8, 0xc4, 0x74)
+    };
+    return FLinearColor::FromSRGBColor(Colors[static_cast<int32>(Rarity)]);
 }
 
 FString DarkerItems::Name(FName Id)

@@ -15,6 +15,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "UI/DarkerBattleHUDWidget.h"
+#include "UI/DarkerBestiaryWidget.h"
 #include "UI/DarkerExpeditionBoardWidget.h"
 #include "UI/DarkerInventoryScreenWidget.h"
 #include "UI/DarkerRunSummaryWidget.h"
@@ -37,6 +38,13 @@ void ADarkerPlayerController::BeginPlay()
     {
         FParse::Value(FCommandLine::Get(), TEXT("M4Output="), M4Output);
         FParse::Value(FCommandLine::Get(), TEXT("M4Phase="), M4Phase);
+        FApp::SetFixedDeltaTime(1. / 60.);
+        FApp::SetUseFixedTimeStep(true);
+    }
+    else if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM8QA")))
+    {
+        FParse::Value(FCommandLine::Get(), TEXT("M8Output="), M8Output);
+        bM8Combat = FParse::Param(FCommandLine::Get(), TEXT("M8Combat"));
         FApp::SetFixedDeltaTime(1. / 60.);
         FApp::SetUseFixedTimeStep(true);
     }
@@ -66,6 +74,7 @@ void ADarkerPlayerController::SetupInputComponent()
 {
     Super::SetupInputComponent();
     InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ADarkerPlayerController::ToggleInventory);
+    InputComponent->BindKey(EKeys::B, IE_Pressed, this, &ADarkerPlayerController::ToggleBestiary);
     InputComponent->BindKey(EKeys::Four, IE_Pressed, this, &ADarkerPlayerController::UseShortcutBandage);
 }
 
@@ -111,6 +120,7 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
     if (!M3Output.IsEmpty()) TickM3QA(DeltaSeconds);
     if (!M4Output.IsEmpty()) TickM4QA(DeltaSeconds);
     if (!M7Output.IsEmpty()) TickM7QA(DeltaSeconds);
+    if (!M8Output.IsEmpty()) TickM8QA(DeltaSeconds);
 #endif
 }
 
@@ -286,6 +296,23 @@ void ADarkerPlayerController::ToggleInventory()
         OpenInventory(false, EDarkerContainer::Backpack);
 }
 
+void ADarkerPlayerController::ToggleBestiary()
+{
+    if (!Panel) OpenBestiary(EDarkerMap::DepthsBelow);
+}
+
+void ADarkerPlayerController::OpenBestiary(EDarkerMap Map)
+{
+    if (bChangingMap || GetGameInstance<UDarkerGameInstance>()->GetCurrentMap() != EDarkerMap::Hideout
+        || (Panel && !Panel->IsA<UDarkerExpeditionBoardWidget>()))
+        return;
+    ClosePanel();
+    auto* Widget = CreateWidget<UDarkerBestiaryWidget>(this);
+    if (Map != EDarkerMap::Unknown && Map != EDarkerMap::DepthsBelow)
+        Widget->SelectMap(Map);
+    OpenPanel(Widget);
+}
+
 int32 ADarkerPlayerController::GetPlayerHealth() const
 {
     if (const auto* Attributes = GetCombatAttributes()) return FMath::CeilToInt(Attributes->GetHP());
@@ -402,19 +429,27 @@ bool ADarkerPlayerController::UseConsumable(EDarkerContainer From, FGuid Id, FSt
     return true;
 }
 
-void ADarkerPlayerController::UseShortcutBandage()
+const FDarkerGridEntry* ADarkerPlayerController::GetQuickHeal(EDarkerContainer& From) const
 {
     const auto& Inventory = GetGameInstance<UDarkerGameInstance>()->GetInventory();
-    for (const auto From : {EDarkerContainer::Backpack, EDarkerContainer::Pouch})
+    for (const auto Container : {EDarkerContainer::Backpack, EDarkerContainer::Pouch})
+        for (const auto& Entry : Inventory.Get(Container).Entries)
+            if (Entry.Item.ItemId == TEXT("cons_bandage") || Entry.Item.ItemId == TEXT("cons_crimson_flask"))
+            {
+                From = Container;
+                return &Entry;
+            }
+    return nullptr;
+}
+
+void ADarkerPlayerController::UseShortcutBandage()
+{
+    EDarkerContainer From = EDarkerContainer::Backpack;
+    if (const auto* Entry = GetQuickHeal(From))
     {
-        for (const auto& Entry : Inventory.Get(From).Entries)
-        {
-            if (Entry.Item.ItemId != TEXT("cons_bandage") && Entry.Item.ItemId != TEXT("cons_crimson_flask"))
-                continue;
-            FString Error;
-            ShowStatus(UseConsumable(From, Entry.Item.InstanceId, Error) ? TEXT("已使用补给，恢复生命。") : Error);
-            return;
-        }
+        FString Error;
+        ShowStatus(UseConsumable(From, Entry->Item.InstanceId, Error) ? TEXT("已使用治疗补给。") : Error);
+        return;
     }
     ShowStatus(TEXT("随身没有治疗补给。"));
 }

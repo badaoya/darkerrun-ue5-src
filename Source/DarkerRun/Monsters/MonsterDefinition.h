@@ -58,6 +58,7 @@ public:
     UPROPERTY(EditAnywhere, Category="Loot") TArray<FMonsterDrop> GuaranteedDrops;
     UPROPERTY(EditAnywhere, Category="Loot") TArray<FMonsterDrop> AdditionalDrops;
 
-    static UMonsterDefinition* CreateNative(UObject* Outer, FName Id);
+    static UMonsterDefinition* CreateNative(UObject* Outer, FName Id, bool bLoadAppearance = true);
+    static TArray<FName> RegionalIds(EDarkerMap Map);
     bool BuildLoot(FDarkerCorpseLoot& Loot, FVector Ground, FRandomStream& Random, bool bMaxLoot = false) const;
 };

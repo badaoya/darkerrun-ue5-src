@@ -1,4 +1,4 @@
-﻿#include "Items/DarkerCraftingCatalog.h"
+#include "Items/DarkerCraftingCatalog.h"
 #include "Algo/Find.h"
 #include "Items/DarkerInventoryContainer.h"
 
@@ -144,6 +144,11 @@ const FDarkerUpgrade* DarkerCrafting::Upgrade(int32 Level)
     return Level >= 0 && Level < UE_ARRAY_COUNT(Levels) ? &Levels[Level] : nullptr;
 }
 
+int32 DarkerCrafting::UpgradeGoldCost(const FDarkerUpgrade& Level, bool bSomberWhetblade)
+{
+    return Level.Tier == 3 && bSomberWhetblade ? Level.Gold * 3 / 4 : Level.Gold;
+}
+
 const FDarkerInfusionRule& DarkerCrafting::Infusion(EDarkerInfusion Id)
 {
     static const FDarkerInfusionRule Rules[] = {
@@ -241,4 +246,14 @@ FCombatEquipment DarkerCrafting::EquipmentBonuses(const FDarkerInventoryState& I
     if (Has(TEXT("tali_troll_blood"))) Stats.StatusResistance += 30.f;
     if (Has(TEXT("tali_rot_amber"))) Stats.StatusResistance += 65.f;
     return Stats;
+}
+
+FCombatEquipment DarkerCrafting::WeaponPreview(const FDarkerInventoryState& Inventory, const FDarkerItemInstance& Weapon)
+{
+    FDarkerInventoryState Preview;
+    Preview.Equipment = Inventory.Equipment;
+    const auto MainHand = FDarkerInventoryContainer::SlotToCell(EDarkerEquipSlot::MainHand);
+    Preview.Equipment.Entries.RemoveAll([MainHand](const FDarkerGridEntry& Entry) { return Entry.Cell == MainHand; });
+    Preview.Equipment.Insert(Weapon);
+    return EquipmentBonuses(Preview);
 }

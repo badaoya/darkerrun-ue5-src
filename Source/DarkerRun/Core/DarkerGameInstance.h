@@ -54,6 +54,7 @@ public:
 #if !UE_BUILD_SHIPPING
     bool SeedM4QA(FString& Error);
     bool SeedM7QA(FString& Error);
+    bool SeedM8QA(FString& Error);
 #endif
 #if WITH_DEV_AUTOMATION_TESTS
     void InitTransientForTest(UDarkerSaveGame* Loaded = nullptr);

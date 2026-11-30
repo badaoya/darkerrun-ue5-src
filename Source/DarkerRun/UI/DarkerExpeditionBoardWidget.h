@@ -21,6 +21,7 @@ private:
     UFUNCTION() void SelectMultistory();
     UFUNCTION() void SelectPrison();
     UFUNCTION() void Depart();
+    UFUNCTION() void OpenBestiary();
 
     UPROPERTY() TObjectPtr<UButton> DepthsCard;
     UPROPERTY() TObjectPtr<UButton> VillageCard;

@@ -139,7 +139,17 @@ const FMonsterRow MonsterRows[] =
 };
 }
 
-UMonsterDefinition* UMonsterDefinition::CreateNative(UObject* Outer, FName InId)
+TArray<FName> UMonsterDefinition::RegionalIds(EDarkerMap Map)
+{
+    TArray<FName> Result;
+    for (const auto Rank : {EMonsterRank::Boss, EMonsterRank::Elite, EMonsterRank::Mob})
+        for (const auto& Row : MonsterRows)
+            if (Row.Map == Map && Row.Rank == Rank)
+                Result.Add(Row.Id);
+    return Result;
+}
+
+UMonsterDefinition* UMonsterDefinition::CreateNative(UObject* Outer, FName InId, bool bLoadAppearance)
 {
     // M6's isolated shield scenario uses the old definition ID.
     if (InId == TEXT("guard_shield")) InId = TEXT("m_shield_guard");
@@ -174,7 +184,7 @@ UMonsterDefinition* UMonsterDefinition::CreateNative(UObject* Outer, FName InId)
         auto& Items = bCore ? Def->GuaranteedDrops : Def->AdditionalDrops;
         Items.Add({Item, 1, 1.f});
     }
-    if (Row->Weapon)
+    if (bLoadAppearance && Row->Weapon)
     {
         Def->Skin = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/SwordMotion/Villager02/Villager02.Villager02"));
         Def->Weapon = UWeaponAnimProfile::CreateNative(Def, Row->Weapon);
@@ -182,7 +192,7 @@ UMonsterDefinition* UMonsterDefinition::CreateNative(UObject* Outer, FName InId)
             Def->Weapon->Mesh = LoadObject<UStaticMesh>(nullptr,
                 TEXT("/Game/YI_NPC/Meshes/Human_Shared/Weapons/SM_Hammer.SM_Hammer"));
     }
-    if (Row->Tunic)
+    if (bLoadAppearance && Row->Tunic)
         Def->Tunic = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(
             TEXT("/Game/ModularMedievalNPC/CharacterParts/Materials/%s.%s"), Row->Tunic, Row->Tunic));
     return Def;

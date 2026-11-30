@@ -1,5 +1,8 @@
 #include "UI/DarkerExpeditionBoardWidget.h"
 #include "UI/DarkerUIStyle.h"
+#include "UI/DarkerBestiaryWidget.h"
+#include "Monsters/MonsterDefinition.h"
+#include "Components/WrapBox.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -19,62 +22,45 @@
 #include "Engine/Texture2D.h"
 #include "Game/DarkerPlayerController.h"
 
-namespace
-{
-struct FDestinationCard
-{
-    EDarkerMap Map;
-    const TCHAR* Title;
-    const TCHAR* Badge;
-    const TCHAR* Lore;
-    const TCHAR* Texture;
-    bool bBossZone;
-};
-
-constexpr FDestinationCard Destinations[] = {
-    {EDarkerMap::DepthsBelow, TEXT("幽暗地牢"), TEXT("T1 · 入门"), TEXT("石廊盾卫 · 铁封匣与基础矿料"), TEXT("/Game/Hideout/UI/T_DepthsBelow.T_DepthsBelow"), false},
-    {EDarkerMap::ChurchVillage, TEXT("山地教堂村庄"), TEXT("T2 · 进阶"), TEXT("游荡匪徒 · 教堂祭坛封匣"), TEXT("/Game/Hideout/UI/T_ChurchVillage.T_ChurchVillage"), false},
-    {EDarkerMap::Multistory, TEXT("多层地牢"), TEXT("T2–T3 · 精英"), TEXT("重装斧手 · 上层银封匣"), TEXT("/Game/Hideout/UI/T_Multistory.T_Multistory"), false},
-    {EDarkerMap::Prison, TEXT("暗黑监狱"), TEXT("T3 · BOSS 高危"), TEXT("洞穴巨魔 Boss · 银封匣与巨魔断牙"), TEXT("/Game/Hideout/UI/T_Prison.T_Prison"), true},
-};
-}
-
 void UDarkerExpeditionBoardWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
-    auto* Rows = MakePanel(960.f);
+    auto* Rows = MakePanel(1540.f);
 
     Rows->AddChildToVerticalBox(DarkerUI::HeaderBanner(*WidgetTree, TEXT("探  险  出  击"), 28.f, DarkerUI::BrightGold))
         ->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
+    auto* Subtitle = DarkerUI::Text(*WidgetTree, TEXT("EXPEDITION BOARD  ·  FOUR REGIONS"), 12, DarkerUI::Muted);
+    Subtitle->SetJustification(ETextJustify::Center);
+    Rows->AddChild(Subtitle);
     Rows->AddChildToVerticalBox(DarkerUI::FiligreeDivider(*WidgetTree, 14.f))
         ->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 
     auto* Grid = WidgetTree->ConstructWidget<UGridPanel>();
-    Grid->SetColumnFill(0, 1.f);
-    Grid->SetColumnFill(1, 1.f);
+    for (int32 Column = 0; Column < 4; ++Column) Grid->SetColumnFill(Column, 1.f);
     Rows->AddChild(Grid);
 
-    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Destinations); ++Index)
+    const auto Regions = DarkerRegions();
+    for (int32 Index = 0; Index < Regions.Num(); ++Index)
     {
-        const auto& Entry = Destinations[Index];
+        const auto& Entry = Regions[Index];
         const bool bOpen = DarkerMaps::IsOpen(Entry.Map);
 
         auto* Card = WidgetTree->ConstructWidget<UButton>();
         Card->SetStyle(DarkerUI::ButtonStyle(false));
         Card->SetIsEnabled(bOpen);
-        auto* GridSlot = Grid->AddChildToGrid(Card, Index / 2, Index % 2);
-        GridSlot->SetPadding(FMargin(7.f, 7.f));
+        auto* GridSlot = Grid->AddChildToGrid(Card, 0, Index);
+        GridSlot->SetPadding(FMargin(11,8));
         GridSlot->SetHorizontalAlignment(HAlign_Fill);
         GridSlot->SetVerticalAlignment(VAlign_Fill);
 
         auto* PreviewSize = WidgetTree->ConstructWidget<USizeBox>();
-        PreviewSize->SetWidthOverride(426.f);
-        PreviewSize->SetHeightOverride(226.f);
+        PreviewSize->SetWidthOverride(345.f);
+        PreviewSize->SetHeightOverride(540.f);
         PreviewSize->SetClipping(EWidgetClipping::ClipToBounds);
         auto* CardSlot = CastChecked<UButtonSlot>(Card->AddChild(PreviewSize));
         CardSlot->SetHorizontalAlignment(HAlign_Fill);
         CardSlot->SetVerticalAlignment(VAlign_Fill);
-        CardSlot->SetPadding(FMargin(6.f));
+        CardSlot->SetPadding(FMargin(1.f));
 
         auto* Stack = WidgetTree->ConstructWidget<UOverlay>();
         PreviewSize->AddChild(Stack);
@@ -110,28 +96,44 @@ void UDarkerExpeditionBoardWidget::NativeOnInitialized()
         ScrimSlot->SetHorizontalAlignment(HAlign_Fill);
         ScrimSlot->SetVerticalAlignment(VAlign_Fill);
 
-        // Layer 2: Top-left engraved danger crest badge
-        auto* BadgeFrame = DarkerUI::InsetPanel(*WidgetTree, FMargin(10.f, 4.f),
-            Entry.bBossZone ? FLinearColor(0.85f, 0.32f, 0.28f, 0.95f) : FLinearColor(0.95f, 0.88f, 0.76f, 0.95f));
-        auto* BadgeLabel = DarkerUI::DisplayText(*WidgetTree, Entry.Badge, 12.f,
-            Entry.bBossZone ? FLinearColor(1.f, 0.78f, 0.62f) : DarkerUI::BrightGold);
-        BadgeFrame->AddChild(BadgeLabel);
-        auto* BadgeSlot = Stack->AddChildToOverlay(BadgeFrame);
-        BadgeSlot->SetHorizontalAlignment(HAlign_Left);
-        BadgeSlot->SetVerticalAlignment(VAlign_Top);
-        BadgeSlot->SetPadding(FMargin(10.f, 10.f, 0.f, 0.f));
-
-        // Layer 3: Bottom-left classical serif title & lore subtitle
         auto* Caption = WidgetTree->ConstructWidget<UVerticalBox>();
-        auto* TitleText = DarkerUI::DisplayText(*WidgetTree, Entry.Title, 22.f, DarkerUI::Ink);
-        auto* LoreText = DarkerUI::Text(*WidgetTree, bOpen ? Entry.Lore : TEXT("区域封锁 · 敬请期待"), 13.f,
-            Entry.bBossZone ? DarkerUI::BrightGold : DarkerUI::Gold);
-        Caption->AddChild(TitleText);
-        Caption->AddChildToVerticalBox(LoreText)->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
         auto* CapSlot = Stack->AddChildToOverlay(Caption);
-        CapSlot->SetHorizontalAlignment(HAlign_Left);
+        CapSlot->SetHorizontalAlignment(HAlign_Fill);
         CapSlot->SetVerticalAlignment(VAlign_Bottom);
-        CapSlot->SetPadding(FMargin(14.f, 0.f, 14.f, 12.f));
+        CapSlot->SetPadding(FMargin(17,0,17,20));
+
+        auto* Badge = DarkerUI::Frame(*WidgetTree, FMargin(8,3), DarkerUI::Iron, DarkerUI::Gold);
+        Badge->AddChild(DarkerUI::Text(*WidgetTree, Entry.Tier, 11, DarkerUI::BrightGold));
+        auto* BadgeSlot = Caption->AddChildToVerticalBox(Badge);
+        BadgeSlot->SetHorizontalAlignment(HAlign_Left);
+        BadgeSlot->SetPadding(FMargin(0,0,0,8));
+        Caption->AddChild(DarkerUI::DisplayText(*WidgetTree, Entry.Title, 24, DarkerUI::PaleGold));
+        Caption->AddChild(DarkerUI::Text(*WidgetTree, Entry.English, 11, DarkerUI::Muted));
+
+        const auto MonsterIds = UMonsterDefinition::RegionalIds(Entry.Map);
+        if (!MonsterIds.IsEmpty())
+        {
+            const auto* Boss = UMonsterDefinition::CreateNative(this, MonsterIds[0], false);
+            Caption->AddChildToVerticalBox(DarkerUI::Text(*WidgetTree,
+                TEXT("首领  ·  ") + Boss->DisplayName.ToString(), 14, DarkerUI::BrightGold))
+                ->SetPadding(FMargin(0,14,0,3));
+        }
+        Caption->AddChild(DarkerUI::Text(*WidgetTree, Entry.Threat, 13, DarkerUI::StatusColor(Entry.Status)));
+        auto* Drops = WidgetTree->ConstructWidget<UWrapBox>();
+        auto* DropArea = WidgetTree->ConstructWidget<USizeBox>();
+        DropArea->SetHeightOverride(47);
+        auto* DropSlot = Caption->AddChildToVerticalBox(DropArea);
+        DropSlot->SetPadding(FMargin(0,12,0,0));
+        DropArea->AddChild(Drops);
+        Drops->SetInnerSlotPadding({5,5});
+        for (FName Id : Entry.KeyDrops)
+        {
+            const auto* Def = DarkerItems::Find(Id);
+            if (!Def) continue;
+            auto* Chip = DarkerUI::Frame(*WidgetTree, FMargin(5,2), DarkerUI::Iron, DarkerUI::Hairline);
+            Chip->AddChild(DarkerUI::Text(*WidgetTree, Def->DisplayName, 11, DarkerItems::RarityColor(Def->Rarity)));
+            Drops->AddChildToWrapBox(Chip);
+        }
 
         if (Entry.Map == EDarkerMap::DepthsBelow)
         {
@@ -169,6 +171,11 @@ void UDarkerExpeditionBoardWidget::NativeOnInitialized()
     HintSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
     HintSlot->SetVerticalAlignment(VAlign_Center);
 
+    auto* Bestiary = DarkerUI::Button(*WidgetTree, TEXT("查阅暗域图鉴"));
+    Bestiary->Rename(TEXT("M8OpenBestiary"));
+    Bestiary->OnClicked.AddDynamic(this, &UDarkerExpeditionBoardWidget::OpenBestiary);
+    Footer->AddChildToHorizontalBox(Bestiary)->SetPadding(FMargin(0,0,10,0));
+
     auto* CloseButton = DarkerUI::Button(*WidgetTree, TEXT("返回营地 (Esc)"));
     CloseButton->OnClicked.AddDynamic(this, &UDarkerExpeditionBoardWidget::Close);
     Footer->AddChildToHorizontalBox(CloseButton)->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
@@ -202,3 +209,5 @@ void UDarkerExpeditionBoardWidget::SelectVillage() { Select(EDarkerMap::ChurchVi
 void UDarkerExpeditionBoardWidget::SelectMultistory() { Select(EDarkerMap::Multistory); }
 void UDarkerExpeditionBoardWidget::SelectPrison() { Select(EDarkerMap::Prison); }
 void UDarkerExpeditionBoardWidget::Depart() { Controller()->Depart(Selection); }
+
+void UDarkerExpeditionBoardWidget::OpenBestiary() { Controller()->OpenBestiary(Selection); }

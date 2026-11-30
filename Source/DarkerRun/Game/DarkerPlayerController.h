@@ -18,11 +18,13 @@ public:
     void SetupInputComponent() override;
     void PlayerTick(float DeltaSeconds) override;
     void ClosePanel();
+    void OpenBestiary(EDarkerMap Map);
     void Depart(EDarkerMap Map);
     void PreviewTier(int32 Tier);
     FString GetInteractionPrompt() const;
     const UCombatAttributeComponent* GetCombatAttributes() const;
     float GetExtractionProgress() const { return ExtractionElapsed / 3.f; }
+    const FDarkerGridEntry* GetQuickHeal(EDarkerContainer& From) const;
     int32 GetPlayerHealth() const;
     bool UseBandage(EDarkerContainer From, FGuid Id, FString& Error);
     bool UseConsumable(EDarkerContainer From, FGuid Id, FString& Error);
@@ -40,6 +42,7 @@ private:
     void Travel(EDarkerMap Map);
     void OpenInventory(bool bExternal, EDarkerContainer External);
     void ToggleInventory();
+    void ToggleBestiary();
     void UseShortcutBandage();
     void RefreshCombatEquipment();
     void UpdateRun(float DeltaSeconds);
@@ -67,6 +70,16 @@ private:
     void TickM3QA(float DeltaSeconds);
     void TickM4QA(float DeltaSeconds);
     void TickM7QA(float DeltaSeconds);
+    void TickM8QA(float DeltaSeconds);
+    FString M8Output;
+    double M8StepStarted = 0.;
+    double M8LastFrame = 0.;
+    int32 M8VideoFrame = 0;
+    bool bM8Combat = false;
+    bool bM8BossWasHit = false;
+    bool bM8PlayerWasHit = false;
+    float M8BossStartHP = 0.f;
+    FGuid M8WeaponId;
     FString M7Output, M7Scenario;
     double M7Warmup = 0.;
     float M7PhaseTellTime = 0.f;

@@ -26,17 +26,26 @@ void SetInfusionAppearance(UStaticMeshComponent& Blade, FName Infusion)
     Blade.SetOverlayMaterial(Rim);
     if (!Rim) return;
 
-    // The curated blades can carry a low emissive tint on the steel itself, in addition to the rim.
+    // Keep forged steel dark and grounded with a restrained metallic infusion tint (avoid neon lightsaber glow).
     FLinearColor Color;
     if (!Rim->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("RimColor")), Color)) return;
+    const FLinearColor ClampedTint(
+        FMath::Clamp(Color.R, 0.f, 1.f),
+        FMath::Clamp(Color.G, 0.f, 1.f),
+        FMath::Clamp(Color.B, 0.f, 1.f), 1.f);
+    if (auto* DynamicRim = UMaterialInstanceDynamic::Create(Rim, &Blade))
+    {
+        DynamicRim->SetVectorParameterValue(TEXT("RimColor"), ClampedTint * 0.45f);
+        Blade.SetOverlayMaterial(DynamicRim);
+    }
     for (int32 Slot = 0; Slot < Blade.GetNumMaterials(); ++Slot)
     {
         const auto* Original = Blade.GetMaterial(Slot);
         if (!Original || Original->GetFName() != TEXT("MI_M7ForgedSteel")) continue;
         if (auto* Steel = Blade.CreateDynamicMaterialInstance(Slot))
         {
-            Steel->SetVectorParameterValue(TEXT("FinishColor"), FLinearColor(.12f, .12f, .12f) + Color * .42f);
-            Steel->SetVectorParameterValue(TEXT("InfusionEmission"), Color * .48f);
+            Steel->SetVectorParameterValue(TEXT("FinishColor"), FLinearColor(.09f, .09f, .10f) + ClampedTint * .20f);
+            Steel->SetVectorParameterValue(TEXT("InfusionEmission"), ClampedTint * .04f);
         }
     }
 }

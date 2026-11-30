@@ -18,15 +18,15 @@ void UDarkerRunSummaryWidget::NativeOnInitialized()
     Super::NativeOnInitialized();
     const auto& Receipt = Controller()->GetGameInstance<UDarkerGameInstance>()->GetProgress().LastReceipt;
     const bool bVictory = Receipt.Result == EDarkerReturn::Victory;
-    auto* Rows = MakePanel(760.f);
+    auto* Rows = MakePanel(bVictory ? 880.f : 980.f);
 
     Rows->AddChildToVerticalBox(DarkerUI::HeaderBanner(*WidgetTree,
-        bVictory ? TEXT("撤  离  成  功") : TEXT("魂  断  暗  域"), 30.f,
+        bVictory ? TEXT("撤  离  成  功") : TEXT("陨 落 失 物"), 46.f,
         bVictory ? DarkerUI::BrightGold : DarkerUI::Crimson))
         ->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 
     auto* RunMeta = DarkerUI::Text(*WidgetTree,
-        FString::Printf(TEXT("战局编号  %s"), *Receipt.RunId.ToString().Left(16)), 12.f, DarkerUI::Muted);
+        bVictory ? TEXT("EXTRACTED") : TEXT("YOU DIED"), 12.f, DarkerUI::Muted);
     RunMeta->SetJustification(ETextJustify::Center);
     Rows->AddChildToVerticalBox(RunMeta)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
     Rows->AddChildToVerticalBox(DarkerUI::FiligreeDivider(*WidgetTree, 14.f))
@@ -118,7 +118,7 @@ void UDarkerRunSummaryWidget::NativeOnInitialized()
     Status = DarkerUI::Text(*WidgetTree, TEXT(""), 14.f, DarkerUI::Crimson);
     Rows->AddChildToVerticalBox(Status)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 
-    auto* Button = DarkerUI::Button(*WidgetTree, TEXT("确认回营"), true);
+    auto* Button = DarkerUI::Button(*WidgetTree, bVictory ? TEXT("确认回营") : TEXT("魂归营地"), true);
     Button->Rename(TEXT("M2SummaryConfirm"));
     Button->OnClicked.AddDynamic(this, &UDarkerRunSummaryWidget::Confirm);
     auto* ConfirmSlot = Rows->AddChildToVerticalBox(Button);

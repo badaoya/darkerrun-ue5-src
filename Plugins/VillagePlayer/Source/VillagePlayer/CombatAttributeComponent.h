@@ -12,6 +12,7 @@ class VILLAGEPLAYER_API UCombatAttributeComponent : public UActorComponent
 {
     GENERATED_BODY()
 public:
+    static constexpr float StatusThreshold = 100.f;
     UCombatAttributeComponent();
     void Initialize(float Health, float Poise);
     void SetPlayerEquipment(const FCombatEquipment& Stats, bool bRefillHealth);

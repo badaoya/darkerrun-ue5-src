@@ -1,13 +1,12 @@
 #include "UI/DarkerBattleHUDWidget.h"
-#include "Monsters/MonsterCharacter.h"
-#include "CombatAttributeComponent.h"
-#include "Game/DarkerGameMode.h"
-#include "Monsters/MonsterCharacter.h"
-#include "UI/DarkerUIStyle.h"
 #include "Blueprint/WidgetTree.h"
+#include "CombatAttributeComponent.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
@@ -16,192 +15,336 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "DungeonDuel.h"
+#include "Engine/Texture2D.h"
+#include "Game/DarkerGameMode.h"
 #include "Game/DarkerPlayerController.h"
+#include "Monsters/MonsterCharacter.h"
+#include "UI/DarkerUIStyle.h"
+
+namespace
+{
+constexpr ECombatStatus Statuses[] = {ECombatStatus::Bleed, ECombatStatus::Frostbite, ECombatStatus::ScarletRot};
+
+void Show(UWidget& Widget, bool bShow)
+{
+    Widget.SetVisibility(bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+}
+
+UOverlaySlot* Overlay(UOverlay& Parent, UWidget& Child, EHorizontalAlignment H = HAlign_Fill, EVerticalAlignment V = VAlign_Fill)
+{
+    auto* LayoutSlot = Parent.AddChildToOverlay(&Child);
+    LayoutSlot->SetHorizontalAlignment(H);
+    LayoutSlot->SetVerticalAlignment(V);
+    return LayoutSlot;
+}
+
+void Dock(UCanvasPanel& Canvas, UWidget& Child, FVector2D Anchor, FVector2D Alignment, FVector2D Offset)
+{
+    auto* LayoutSlot = Canvas.AddChildToCanvas(&Child);
+    LayoutSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
+    LayoutSlot->SetAlignment(Alignment);
+    LayoutSlot->SetPosition(Offset);
+    LayoutSlot->SetAutoSize(true);
+}
+
+void Label(UTextBlock& Text, const FString& Value)
+{
+    if (Text.GetText().ToString() != Value)
+        Text.SetText(FText::FromString(Value));
+}
+}
+
+float FDarkerHUDTrail::Update(float Value, double Time)
+{
+    if (Target < 0.f || Value > Target)
+        Start = Target = Value;
+    const auto Sample = [&]
+    {
+        return FMath::InterpEaseOut(Start, Target, FMath::Clamp(float((Time - ChangedAt) / .65), 0.f, 1.f), 2.f);
+    };
+    if (Value < Target)
+    {
+        Start = Sample();
+        Target = Value;
+        ChangedAt = Time;
+    }
+    return Sample();
+}
 
 void UDarkerBattleHUDWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
-    auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+    auto& Tree = *WidgetTree;
+    auto* Canvas = Tree.ConstructWidget<UCanvasPanel>();
     WidgetTree->RootWidget = Canvas;
 
-    auto Dock = [Canvas](UWidget* Child, FVector2D Anchor, FVector2D Alignment, FVector2D Offset)
+    auto Meter = [&](float Width, float Height, FLinearColor Color, TObjectPtr<UProgressBar>& Fill,
+        TObjectPtr<UProgressBar>* Trail = nullptr)
     {
-        auto* Slot = Canvas->AddChildToCanvas(Child);
-        Slot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
-        Slot->SetAlignment(Alignment);
-        Slot->SetPosition(Offset);
-        Slot->SetAutoSize(true);
-    };
-
-    auto BuildMeter = [this](float Width, float Height, const TCHAR* FillTex, TObjectPtr<UTextBlock>* OutLabel, float FontSize, TObjectPtr<USizeBox>* OutSizeBox = nullptr)
-    {
-        auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-        Size->SetWidthOverride(Width);
-        Size->SetHeightOverride(Height);
-        if (OutSizeBox) *OutSizeBox = Size;
-
-        auto* Stack = WidgetTree->ConstructWidget<UOverlay>();
-        Size->AddChild(Stack);
-
-        auto* Housing = WidgetTree->ConstructWidget<UBorder>();
-        Housing->SetBrush(DarkerUI::BoxBrush(TEXT("T_UI_Bar_Frame"), 0.16f));
-        Housing->SetPadding(FMargin(7.f, 3.f));
-        auto* HousingSlot = Stack->AddChildToOverlay(Housing);
-        HousingSlot->SetHorizontalAlignment(HAlign_Fill);
-        HousingSlot->SetVerticalAlignment(VAlign_Fill);
-
-        auto* Bar = WidgetTree->ConstructWidget<UProgressBar>();
-        Bar->SetWidgetStyle(DarkerUI::TexturedBarStyle(FillTex));
-        Bar->SetPercent(1.f);
-        Housing->AddChild(Bar);
-
-        if (FontSize > 0.f && OutLabel)
+        auto* Box = Tree.ConstructWidget<USizeBox>();
+        Box->SetWidthOverride(Width);
+        Box->SetHeightOverride(Height);
+        auto* Frame = DarkerUI::Frame(Tree, FMargin(1.f), DarkerUI::Hex(0x0a0908, 220), DarkerUI::Hairline);
+        Box->AddChild(Frame);
+        auto* Layers = Tree.ConstructWidget<UOverlay>();
+        Frame->AddChild(Layers);
+        auto MakeFill = [&](FLinearColor Tint)
         {
-            auto* Label = DarkerUI::Text(*WidgetTree, TEXT(""), FontSize, DarkerUI::Ink);
-            Label->SetJustification(ETextJustify::Center);
-            *OutLabel = Label;
-            auto* LabelSlot = Stack->AddChildToOverlay(Label);
-            LabelSlot->SetHorizontalAlignment(HAlign_Center);
-            LabelSlot->SetVerticalAlignment(VAlign_Center);
-        }
-        return TPair<USizeBox*, UProgressBar*>(Size, Bar);
+            auto* Bar = Tree.ConstructWidget<UProgressBar>();
+            Bar->SetWidgetStyle(DarkerUI::BarStyle(Tint));
+            Bar->SetFillColorAndOpacity(FLinearColor::White);
+            Bar->SetBorderPadding(FVector2D::ZeroVector);
+            Overlay(*Layers, *Bar);
+            return Bar;
+        };
+        if (Trail) *Trail = MakeFill(DarkerUI::DamageTrail);
+        Fill = MakeFill(Color);
+        return Box;
     };
 
-    // Bottom-center Dark and Darker forged combat bar cluster (no clunky box!)
-    auto* PlayerCluster = WidgetTree->ConstructWidget<UVerticalBox>();
-    auto [VitalityBox, VitalityBar] = BuildMeter(368.f, 26.f, TEXT("T_UI_Bar_Fill_Health"), &VitalityText, 12.f);
-    Vitality = VitalityBar;
-    auto* VitSlot = PlayerCluster->AddChildToVerticalBox(VitalityBox);
-    VitSlot->SetHorizontalAlignment(HAlign_Center);
+    auto* Vitals = Tree.ConstructWidget<UVerticalBox>();
+    auto* Life = Tree.ConstructWidget<UHorizontalBox>();
+    Vitals->AddChild(Life);
+    auto* LifeSlot = Life->AddChildToHorizontalBox(Meter(340.f, 12.f, DarkerUI::Health, Vitality, &VitalityTrail));
+    Vitality->Rename(TEXT("M8Health"));
+    VitalityTrail->Rename(TEXT("M8HealthTrail"));
+    LifeSlot->SetVerticalAlignment(VAlign_Center);
+    LifeSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+    VitalityText = DarkerUI::Text(Tree, TEXT(""), 13.f);
+    Life->AddChild(VitalityText);
+    Talismans = Tree.ConstructWidget<UHorizontalBox>();
+    Vitals->AddChildToVerticalBox(Talismans)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
+    Dock(*Canvas, *Vitals, {0,0}, {0,0}, {56,44});
 
-    auto* TierRibbon = DarkerUI::RibbonFrame(*WidgetTree, FMargin(28.f, 3.f), FLinearColor(1.f, 1.f, 1.f, 0.68f));
-    TierText = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 12.f, DarkerUI::BrightGold);
-    TierText->SetJustification(ETextJustify::Center);
-    TierRibbon->AddChild(TierText);
-    auto* TierSlot = PlayerCluster->AddChildToVerticalBox(TierRibbon);
-    TierSlot->SetHorizontalAlignment(HAlign_Center);
-    TierSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
-    Dock(PlayerCluster, {0.5f, 1.f}, {0.5f, 1.f}, {0.f, -18.f});
+    auto* Stack = Tree.ConstructWidget<UVerticalBox>();
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Statuses); ++Index)
+    {
+        auto* Row = Tree.ConstructWidget<UVerticalBox>();
+        StatusRows[Index] = Row;
+        Row->Rename(*FString::Printf(TEXT("M8Status_%d"), Index));
+        const auto Color = DarkerUI::StatusColor(Statuses[Index]);
+        StatusLabels[Index] = DarkerUI::Text(Tree, TEXT(""), 12.f, Color);
+        Row->AddChild(StatusLabels[Index]);
+        Row->AddChildToVerticalBox(Meter(300.f, 6.f, Color, StatusMeters[Index]))->SetPadding(FMargin(0, 3, 0, 0));
+        Stack->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 0, 0, 8));
+        Row->SetRenderOpacity(0.f);
+        Show(*Row, false);
+    }
+    Dock(*Canvas, *Stack, {.5,.56}, {.5,0}, {0,0});
 
-    // Top-center Souls / Dark-and-Darker floating boss & enemy nameplate (no hard box!)
-    auto* EnemyBox = WidgetTree->ConstructWidget<UVerticalBox>();
-    EnemyPanel = EnemyBox;
-    auto* NameRibbon = DarkerUI::RibbonFrame(*WidgetTree, FMargin(48.f, 4.f));
-    EnemyName = DarkerUI::DisplayText(*WidgetTree, TEXT("石廊守卫"), 19.f, DarkerUI::BrightGold);
-    EnemyName->SetJustification(ETextJustify::Center);
-    NameRibbon->AddChild(EnemyName);
-    auto* NameSlot = EnemyBox->AddChildToVerticalBox(NameRibbon);
-    NameSlot->SetHorizontalAlignment(HAlign_Center);
+    auto* Cross = Tree.ConstructWidget<UHorizontalBox>();
+    auto* CrossSize = Tree.ConstructWidget<USizeBox>();
+    CrossSize->SetWidthOverride(214.f);
+    CrossSize->SetHeightOverride(214.f);
+    Cross->AddChildToHorizontalBox(CrossSize)->SetPadding(FMargin(0,0,24,0));
+    auto* CrossGrid = Tree.ConstructWidget<UCanvasPanel>();
+    CrossSize->AddChild(CrossGrid);
+    const FVector2D Positions[] = {{74,0}, {0,74}, {148,74}, {74,148}};
+    const TCHAR* Keys[] = {TEXT("RMB"), TEXT("LMB"), TEXT("4"), TEXT("Q")};
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Keys); ++Index)
+    {
+        auto* Tile = DarkerUI::Frame(Tree, FMargin(1), DarkerUI::Iron, Index == 1 ? DarkerUI::BrightGold : DarkerUI::Hairline);
+        auto* LayoutSlot = CrossGrid->AddChildToCanvas(Tile);
+        LayoutSlot->SetPosition(Positions[Index]);
+        LayoutSlot->SetSize({66,66});
+        auto* Art = Tree.ConstructWidget<UOverlay>();
+        Tile->AddChild(Art);
+        auto* Content = Tree.ConstructWidget<UOverlay>();
+        Overlay(*Art, *Content);
+        if (Index < 3) CrossSlots[Index] = Content;
+        else
+        {
+            auto* Icon = Tree.ConstructWidget<UImage>();
+            if (auto* Texture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Items/Icons/skill_blade.skill_blade")))
+            {
+                FSlateBrush Brush;
+                Brush.SetResourceObject(Texture);
+                Brush.ImageSize = FVector2D(46,46);
+                Icon->SetBrush(Brush);
+            }
+            Overlay(*Content, *Icon, HAlign_Center, VAlign_Center);
+            CooldownShade = DarkerUI::Frame(Tree, FMargin(0), DarkerUI::Hex(0x050404, 215), FLinearColor::Transparent);
+            CooldownShade->SetHorizontalAlignment(HAlign_Center);
+            CooldownShade->SetVerticalAlignment(VAlign_Center);
+            CooldownCount = DarkerUI::DisplayText(Tree, TEXT(""), 17.f, DarkerUI::PaleGold);
+            CooldownShade->AddChild(CooldownCount);
+            Overlay(*Art, *CooldownShade);
+            Show(*CooldownShade, false);
+        }
+        Overlay(*Art, *DarkerUI::Text(Tree, Keys[Index], 10.f, DarkerUI::BrightGold), HAlign_Left, VAlign_Top)
+            ->SetPadding(FMargin(3,1,0,0));
+    }
+    auto* Readout = Tree.ConstructWidget<UVerticalBox>();
+    auto* ReadoutSlot = Cross->AddChildToHorizontalBox(Readout);
+    ReadoutSlot->SetVerticalAlignment(VAlign_Bottom);
+    ReadoutSlot->SetPadding(FMargin(0,0,0,5));
+    WeaponTitle = DarkerUI::DisplayText(Tree, TEXT(""), 19.f, DarkerUI::PaleGold);
+    SkillText = DarkerUI::Text(Tree, TEXT(""), 13.f, DarkerUI::BrightGold);
+    HealText = DarkerUI::Text(Tree, TEXT(""), 12.f, DarkerUI::Muted);
+    for (auto* Text : {WeaponTitle.Get(), SkillText.Get(), HealText.Get()})
+    {
+        Text->SetWrapTextAt(280.f);
+        Readout->AddChildToVerticalBox(Text)->SetPadding(FMargin(0,2,0,0));
+    }
+    Dock(*Canvas, *Cross, {0,1}, {0,1}, {56,-48});
 
-    auto [EnemyBarContainer, EnemyBar] = BuildMeter(360.f, 16.f, TEXT("T_UI_Bar_Fill_Health"), nullptr, 0.f, &EnemyBarSize);
-    EnemyVitality = EnemyBar;
-    auto* EBarSlot = EnemyBox->AddChildToVerticalBox(EnemyBarContainer);
-    EBarSlot->SetHorizontalAlignment(HAlign_Center);
-    EBarSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+    EnemyPanel = Tree.ConstructWidget<UVerticalBox>();
+    EnemyName = DarkerUI::DisplayText(Tree, TEXT(""), 18.f, DarkerUI::PaleGold);
+    EnemyPanel->AddChildToVerticalBox(EnemyName)->SetPadding(FMargin(0,0,0,6));
+    EnemyPanel->AddChild(Meter(700.f, 12.f, DarkerUI::Health, EnemyVitality, &EnemyTrail));
+    EnemyTrail->Rename(TEXT("M8BossHealthTrail"));
+    EnemyNumber = DarkerUI::Text(Tree, TEXT(""), 12.f, DarkerUI::Muted);
+    EnemyNumber->SetJustification(ETextJustify::Right);
+    EnemyPanel->AddChildToVerticalBox(EnemyNumber)->SetPadding(FMargin(0,4,0,0));
+    Dock(*Canvas, *EnemyPanel, {.5,1}, {.5,1}, {0,-60});
 
-    EnemySubtitle = DarkerUI::Text(*WidgetTree, TEXT(""), 13.f, DarkerUI::Gold);
-    EnemySubtitle->SetJustification(ETextJustify::Center);
-    auto* SubSlot = EnemyBox->AddChildToVerticalBox(EnemySubtitle);
-    SubSlot->SetHorizontalAlignment(HAlign_Center);
-    SubSlot->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
-    EnemySubtitle->SetVisibility(ESlateVisibility::Collapsed);
-    Dock(EnemyBox, {0.5f, 0.f}, {0.5f, 0.f}, {0.f, 22.f});
+    auto* Tier = DarkerUI::ObsidianPanel(Tree, FMargin(12,7));
+    TierText = DarkerUI::Text(Tree, TEXT(""), 13.f, DarkerUI::PaleGold);
+    TierText->SetJustification(ETextJustify::Right);
+    Tier->AddChild(TierText);
+    Dock(*Canvas, *Tier, {1,1}, {1,1}, {-56,-48});
 
-    // Minimal ringed reticle visible over both dark crypts and bright snow/sky
-    auto* Dot = DarkerUI::Frame(*WidgetTree, FMargin(0), DarkerUI::BrightGold, FLinearColor(0.02f, 0.02f, 0.02f, 0.92f), 2.f);
-    auto* DotSize = WidgetTree->ConstructWidget<USizeBox>();
-    DotSize->SetWidthOverride(5.f);
-    DotSize->SetHeightOverride(5.f);
-    DotSize->AddChild(Dot);
-    Dock(DotSize, {0.5f, 0.5f}, {0.5f, 0.5f}, {0.f, 0.f});
+    auto* DotSize = Tree.ConstructWidget<USizeBox>();
+    DotSize->SetWidthOverride(4);
+    DotSize->SetHeightOverride(4);
+    DotSize->AddChild(DarkerUI::Frame(Tree, FMargin(0), DarkerUI::Hex(0xe5d8b8,140), FLinearColor::Transparent, 2));
+    Dock(*Canvas, *DotSize, {.5,.5}, {.5,.5}, {0,0});
 
-    // Combat callout feathered ribbon
-    EventPanel = DarkerUI::RibbonFrame(*WidgetTree, FMargin(44.f, 6.f));
-    EventText = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 22.f, DarkerUI::BrightGold);
-    EventText->SetJustification(ETextJustify::Center);
+    EventPanel = DarkerUI::RibbonFrame(Tree, FMargin(28,5));
+    EventText = DarkerUI::DisplayText(Tree, TEXT(""), 17.f);
     EventPanel->AddChild(EventText);
-    EventPanel->SetVisibility(ESlateVisibility::Collapsed);
-    Dock(EventPanel, {0.5f, 0.5f}, {0.5f, 1.f}, {0.f, -34.f});
+    Show(*EventPanel, false);
+    Dock(*Canvas, *EventPanel, {.5,.5}, {.5,1}, {0,-32});
 
-    // Interaction prompt feathered ribbon cleanly above bottom combat cluster
-    PromptPanel = DarkerUI::RibbonFrame(*WidgetTree, FMargin(44.f, 7.f));
-    PromptText = DarkerUI::DisplayText(*WidgetTree, TEXT(""), 16.f, DarkerUI::Ink);
-    PromptText->SetJustification(ETextJustify::Center);
+    PromptPanel = DarkerUI::RibbonFrame(Tree, FMargin(24,8));
+    PromptText = DarkerUI::Text(Tree, TEXT(""), 15.f);
     PromptPanel->AddChild(PromptText);
-    PromptPanel->SetVisibility(ESlateVisibility::Collapsed);
-    Dock(PromptPanel, {0.5f, 1.f}, {0.5f, 1.f}, {0.f, -102.f});
+    Show(*PromptPanel, false);
+    Dock(*Canvas, *PromptPanel, {.5,1}, {.5,1}, {0,-248});
 
-    // Extraction countdown golden ribbon
-    ExitPanel = DarkerUI::RibbonFrame(*WidgetTree, FMargin(42.f, 10.f));
-    auto* ExitRows = WidgetTree->ConstructWidget<UVerticalBox>();
-    ExitPanel->AddChild(ExitRows);
-    ExitText = DarkerUI::DisplayText(*WidgetTree, TEXT("正在撤离"), 18.f, DarkerUI::BrightGold);
+    ExitPanel = Tree.ConstructWidget<UVerticalBox>();
+    ExitText = DarkerUI::DisplayText(Tree, TEXT(""), 16.f, DarkerUI::PaleGold);
     ExitText->SetJustification(ETextJustify::Center);
-    ExitRows->AddChild(ExitText);
-    auto [ExitBarContainer, ExitBar] = BuildMeter(310.f, 14.f, TEXT("T_UI_Bar_Fill_Gold"), nullptr, 0.f);
-    ExitProgress = ExitBar;
-    auto* ExitBarSlot = ExitRows->AddChildToVerticalBox(ExitBarContainer);
-    ExitBarSlot->SetHorizontalAlignment(HAlign_Center);
-    ExitBarSlot->SetPadding(FMargin(0.f, 5.f, 0.f, 0.f));
-    ExitPanel->SetVisibility(ESlateVisibility::Collapsed);
-    Dock(ExitPanel, {0.5f, 1.f}, {0.5f, 1.f}, {0.f, -158.f});
+    ExitPanel->AddChildToVerticalBox(ExitText)->SetPadding(FMargin(0,0,0,6));
+    ExitPanel->AddChildToVerticalBox(Meter(220, 3, DarkerUI::BrightGold, ExitProgress))->SetHorizontalAlignment(HAlign_Center);
+    Show(*ExitPanel, false);
+    Dock(*Canvas, *ExitPanel, {.5,0}, {.5,0}, {0,42});
+}
+
+void UDarkerBattleHUDWidget::RefreshEquipment(const ADarkerPlayerController& Controller)
+{
+    const auto* Game = Controller.GetGameInstance<UDarkerGameInstance>();
+    const auto& Inventory = Game->GetInventory();
+    const auto& Equip = Inventory.Equipment;
+    const auto* Main = Equip.AtSlot(EDarkerEquipSlot::MainHand);
+    const auto* Def = Main ? DarkerItems::Find(Main->Item.ItemId) : nullptr;
+    EDarkerContainer HealFrom = EDarkerContainer::Backpack;
+    const auto* Heal = Controller.GetQuickHeal(HealFrom);
+    const FDarkerGridEntry* Entries[] = {Equip.IsOffHandLocked() ? nullptr : Equip.AtSlot(EDarkerEquipSlot::OffHand), Main, Heal};
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Entries); ++Index)
+    {
+        const auto* Entry = Entries[Index];
+        const FString Key = Entry ? DarkerUI::ItemTitle(Entry->Item) + FString::FromInt(Entry->Item.StackCount) : FString();
+        if (Key == SlotKeys[Index]) continue;
+        SlotKeys[Index] = Key;
+        auto& Host = *CrossSlots[Index];
+        Host.ClearChildren();
+        if (Entry)
+        {
+            Overlay(Host, *DarkerUI::ItemIconTile(*WidgetTree, Entry->Item.ItemId, 48, false), HAlign_Center, VAlign_Center);
+            DarkerUI::ItemBadges(*WidgetTree, Host, Entry->Item);
+        }
+    }
+
+    const FDarkerGridEntry* TalismanEntries[] = {Equip.AtSlot(EDarkerEquipSlot::Talisman1), Equip.AtSlot(EDarkerEquipSlot::Talisman2)};
+    const FName Names[] = {TalismanEntries[0] ? TalismanEntries[0]->Item.ItemId : NAME_None,
+        TalismanEntries[1] ? TalismanEntries[1]->Item.ItemId : NAME_None};
+    if (Names[0] != LastTalismans[0] || Names[1] != LastTalismans[1])
+    {
+        Talismans->ClearChildren();
+        for (int32 Index = 0; Index < UE_ARRAY_COUNT(Names); ++Index)
+        {
+            LastTalismans[Index] = Names[Index];
+            if (Names[Index].IsNone()) continue;
+            auto* Chip = DarkerUI::Frame(*WidgetTree, FMargin(5,3), DarkerUI::Iron, DarkerUI::Hairline);
+            auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+            Chip->AddChild(Row);
+            Row->AddChildToHorizontalBox(DarkerUI::ItemIconTile(*WidgetTree, Names[Index], 14, false))->SetPadding(FMargin(0,0,5,0));
+            Row->AddChild(DarkerUI::Text(*WidgetTree, DarkerItems::Name(Names[Index]), 11.f, DarkerUI::PaleGold));
+            Talismans->AddChildToHorizontalBox(Chip)->SetPadding(FMargin(0,0,6,0));
+        }
+    }
+
+    const auto* Attributes = Controller.GetCombatAttributes();
+    const float CD = Attributes && Def ? Attributes->GetEquipment().SkillCooldown : 0.f;
+    const double Remaining = Def ? Controller.GetSkillCooldownRemaining(Def->SkillId) : 0.;
+    Show(*CooldownShade, Remaining > 0.);
+    Label(*CooldownCount, FString::Printf(TEXT("%.1f"), Remaining));
+    Label(*WeaponTitle, Main ? DarkerUI::ItemTitle(Main->Item) : TEXT("空手"));
+    Label(*SkillText, Def && !Def->SkillId.IsNone()
+        ? FString::Printf(TEXT("战技 [Q] %s · CD %.1fs"), *Def->SkillName, CD) : FString());
+    Label(*HealText, Heal ? TEXT("[4] ") + DarkerItems::Name(Heal->Item.ItemId) : TEXT("[4] 无治疗补给"));
+    Label(*TierText, FString::Printf(TEXT("%s · %.1f kg\nLv%d  ·  %s"), *DarkerUI::Encumbrance(Inventory.CarriedWeight()),
+        Inventory.CarriedWeight(), Game->GetHideoutTier(), *DarkerUI::Pouch(Game->GetSafePouchDimensions())));
 }
 
 void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
 {
     const auto* Duel = Controller.GetDuel();
     const auto* Attributes = Controller.GetCombatAttributes();
-    const int32 Health = Controller.GetPlayerHealth();
-    const int32 MaxHealth = Attributes ? FMath::RoundToInt(Attributes->GetMaxHP()) : ADungeonDuel::MaxHealth;
-    if (Health != LastHealth || MaxHealth != LastMaxHealth)
+    const float Health = Attributes ? Attributes->GetHP() : Controller.GetPlayerHealth();
+    const float MaxHealth = Attributes ? Attributes->GetMaxHP() : ADungeonDuel::MaxHealth;
+    const double Now = FPlatformTime::Seconds();
+    const float Fraction = FMath::Clamp(Health / FMath::Max(1.f, MaxHealth), 0.f, 1.f);
+    Vitality->SetPercent(Fraction);
+    VitalityTrail->SetPercent(PlayerDamage.Update(Fraction, Now));
+    Label(*VitalityText, FString::Printf(TEXT("%d / %d"), FMath::CeilToInt(Health), FMath::RoundToInt(MaxHealth)));
+    RefreshEquipment(Controller);
+
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Statuses); ++Index)
     {
-        LastHealth = Health;
-        LastMaxHealth = MaxHealth;
-        VitalityText->SetText(FText::FromString(FString::Printf(TEXT("生命   %d / %d"), Health, MaxHealth)));
-        Vitality->SetPercent(static_cast<float>(Health) / FMath::Max(1, MaxHealth));
-    }
-    const auto* Instance = Controller.GetGameInstance<UDarkerGameInstance>();
-    if (Instance && Instance->GetHideoutTier() != LastTier)
-    {
-        LastTier = Instance->GetHideoutTier();
-        TierText->SetText(FText::FromString(FString::Printf(TEXT("%s   ◆   %s"),
-            *DarkerUI::TierName(Instance->GetHideoutTier()),
-            *DarkerUI::Pouch(Instance->GetSafePouchDimensions()))));
+        const auto* State = Attributes ? &Attributes->GetStatus(Statuses[Index]) : nullptr;
+        const bool bActive = State && State->ActiveRemaining > 0.f;
+        const bool bVisible = State && (State->Buildup > KINDA_SMALL_NUMBER || bActive);
+        auto& Row = *StatusRows[Index];
+        const float Alpha = FMath::FInterpConstantTo(Row.GetRenderOpacity(), bVisible ? 1.f : 0.f, FApp::GetDeltaTime(), 1.f / .26f);
+        Row.SetRenderOpacity(Alpha);
+        Show(Row, bVisible || Alpha > 0.f);
+        if (bVisible)
+        {
+            StatusMeters[Index]->SetPercent(bActive ? 1.f : FMath::Clamp(State->Buildup / UCombatAttributeComponent::StatusThreshold, 0.f, 1.f));
+            Label(*StatusLabels[Index], DarkerUI::StatusName(Statuses[Index]) + (bActive
+                ? FString::Printf(TEXT("   %.1fs"), State->ActiveRemaining)
+                : FString::Printf(TEXT("   %.0f / %.0f"), State->Buildup, UCombatAttributeComponent::StatusThreshold)));
+        }
     }
 
     const auto* Pawn = Controller.GetPawn();
     const auto* Mode = Pawn ? GetWorld()->GetAuthGameMode<ADarkerGameMode>() : nullptr;
-    const auto* Boss = Attributes && Attributes->GetHP() > 0.f && Pawn && Mode ? Mode->FindEngagedBoss(*Pawn) : nullptr;
-    const auto* Monster = Boss ? Boss : (Attributes && Pawn && Mode ? Mode->FindEnemy(*Pawn) : nullptr);
-    const bool bEnemyVisible = Monster || (Duel && Duel->IsEnemyAlive() && Duel->GetPhase() != EDuelPhase::Lost);
-    EnemyPanel->SetVisibility(bEnemyVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-    if (Monster)
+    const auto* Boss = Attributes && Health > 0.f && Mode ? Mode->FindEngagedBoss(*Pawn) : nullptr;
+    const auto* Monster = Boss ? Boss : (Attributes && Health > 0.f && Mode ? Mode->FindEnemy(*Pawn) : nullptr);
+    const bool bDuelVisible = Duel && Duel->IsEnemyAlive() && Duel->GetPhase() != EDuelPhase::Lost;
+    Show(*EnemyPanel, Monster || bDuelVisible);
+    if (Monster || bDuelVisible)
     {
-        if (Boss)
+        const AActor* Identity = Monster ? static_cast<const AActor*>(Monster) : Duel;
+        if (LastEnemy.Get() != Identity)
         {
-            EnemyBarSize->SetWidthOverride(480.f);
-            EnemyName->SetText(Boss->GetDefinition()->DisplayName);
-            const FText Hint = Boss->CombatHint();
-            const FString Phase = Boss->IsPhaseTwo() ? TEXT("二阶段  ·  狂暴") : TEXT("一阶段");
-            EnemySubtitle->SetText(FText::FromString(Hint.IsEmpty() ? Phase : Phase + TEXT("  ·  ") + Hint.ToString()));
-            EnemySubtitle->SetVisibility(ESlateVisibility::HitTestInvisible);
+            LastEnemy = Identity;
+            EnemyDamage = {};
         }
-        else
-        {
-            EnemyBarSize->SetWidthOverride(330.f);
-            if (const auto* Definition = Monster->GetDefinition())
-                EnemyName->SetText(Definition->DisplayName);
-            EnemySubtitle->SetVisibility(ESlateVisibility::Collapsed);
-        }
-        EnemyVitality->SetPercent(Monster->Combat->GetHP() / FMath::Max(1.f, Monster->Combat->GetMaxHP()));
+        const float EnemyHP = Monster ? Monster->Combat->GetHP() : Duel->GetEnemyHealth();
+        const float EnemyMax = Monster ? Monster->Combat->GetMaxHP() : ADungeonDuel::MaxHealth;
+        const float EnemyFraction = FMath::Clamp(EnemyHP / FMath::Max(1.f, EnemyMax), 0.f, 1.f);
+        EnemyVitality->SetPercent(EnemyFraction);
+        EnemyTrail->SetPercent(EnemyDamage.Update(EnemyFraction, Now));
+        const auto* Definition = Monster ? Monster->GetDefinition() : nullptr;
+        FString Name = Definition ? Definition->DisplayName.ToString() : TEXT("石廊守卫");
+        if (Boss) Name += Boss->IsPhaseTwo() ? TEXT("  ·  二阶段") : TEXT("  ·  一阶段");
+        Label(*EnemyName, Name);
+        Label(*EnemyNumber, FString::Printf(TEXT("%d / %d"), FMath::CeilToInt(EnemyHP), FMath::RoundToInt(EnemyMax)));
     }
-    else if (bEnemyVisible)
-    {
-        EnemyBarSize->SetWidthOverride(330.f);
-        EnemyName->SetText(FText::FromString(TEXT("石廊守卫")));
-        EnemySubtitle->SetVisibility(ESlateVisibility::Collapsed);
-        EnemyVitality->SetPercent(static_cast<float>(Duel->GetEnemyHealth()) / ADungeonDuel::MaxHealth);
-    }
+    else LastEnemy.Reset();
 
     FString Event;
     FLinearColor EventColor = DarkerUI::BrightGold;

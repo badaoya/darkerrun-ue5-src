@@ -122,7 +122,7 @@ FVector2D Center(const UWidget& Widget)
 
 FVector2D CellCenter(const UDarkerInventoryScreenWidget& Widget, K Kind, FIntPoint Cell)
 {
-    return Widget.GridWidget(Kind)->GetCachedGeometry().LocalToAbsolute((FVector2D(Cell) + FVector2D(.5,.5)) * Widget.GetCellSize());
+    return Widget.CellCenter(Kind, Cell);
 }
 
 int32 CountReceipt(const TArray<FDarkerItemInstance>& Entries, FName ItemId)

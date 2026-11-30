@@ -17,6 +17,7 @@ class UDarkerInventoryScreenWidget : public UDarkerModalWidget
 public:
     void Configure(bool bInExternal, EDarkerContainer InExternal);
     UWidget* GridWidget(EDarkerContainer Container) const;
+    FVector2D CellCenter(EDarkerContainer Kind, FIntPoint Cell) const;
     float GetCellSize() const { return CellSize; }
 
 protected:
@@ -30,6 +31,9 @@ protected:
 
 private:
     UCanvasPanel* AddGrid(UVerticalBox& Column, EDarkerContainer Kind, const FString& Title, bool bGold = false);
+    float GridCellSize(EDarkerContainer Kind) const;
+    FVector2D GridOrigin(EDarkerContainer Kind, FIntPoint Cell) const;
+    FVector2D GridExtent(EDarkerContainer Kind, FIntPoint Cell, FIntPoint ItemSize) const;
     void RebuildGrid(EDarkerContainer Kind, UCanvasPanel& Grid);
     void Refresh();
     void UpdateSelection();
@@ -42,6 +46,7 @@ private:
     void CancelDrag();
 
     UFUNCTION() void Claim();
+    UFUNCTION() void Sacrifice();
     UFUNCTION() void ConfirmReliquary();
     UFUNCTION() void ResolveReliquary();
     UFUNCTION() void CancelConfirmation();
@@ -51,6 +56,7 @@ private:
     UPROPERTY() TObjectPtr<UTextBlock> GoldText;
     UPROPERTY() TObjectPtr<UTextBlock> SigilText;
     UPROPERTY() TObjectPtr<UTextBlock> EquipmentLabels;
+    UPROPERTY() TObjectPtr<UTextBlock> StatValues[6];
     UPROPERTY() TObjectPtr<UBorder> SelectedIconHost;
     UPROPERTY() TObjectPtr<UTextBlock> SelectedName;
     UPROPERTY() TObjectPtr<UTextBlock> SelectedInfo;
@@ -58,6 +64,7 @@ private:
     UPROPERTY() TObjectPtr<UTextBlock> ConfirmText;
     UPROPERTY() TObjectPtr<UButton> Starter;
     UPROPERTY() TObjectPtr<UButton> Reliquary;
+    UPROPERTY() TObjectPtr<UButton> SacrificeButton;
     UPROPERTY() TObjectPtr<UWidget> Confirmation;
 
     EDarkerContainer External = EDarkerContainer::Loot;
@@ -66,7 +73,9 @@ private:
     FIntPoint GrabOffset = FIntPoint::ZeroValue;
     FVector2D PressPosition = FVector2D::ZeroVector;
     FVector2D CursorPosition = FVector2D::ZeroVector;
-    float CellSize = 48.f;
+    float CellSize = 60.f;
+    float StashCellSize = 46.f;
+    float PaperdollScale = 1.f;
     bool bExternal = false;
     bool bPressed = false;
     bool bDragging = false;
