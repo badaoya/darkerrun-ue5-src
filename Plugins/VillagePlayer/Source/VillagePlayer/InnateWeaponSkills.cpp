@@ -55,7 +55,28 @@ double AVillagePlayerController::GetSkillCooldownRemaining(FName SkillId) const
 
 bool AVillagePlayerController::TryUseInnateSkill()
 {
-    if (!UsesModernCombat() || !CanStartCombatInput() || !Fighter || !Animation || ActiveAction
+    if (!UsesModernCombat() || !CanStartCombatInput() || !Fighter || !Animation)
+        return false;
+    if (!HasAuthority())
+    {
+        ServerRequestInnateSkill(NextActionSeq());
+        return true;
+    }
+    return ExecuteAuthoritativeSkill(NextActionSeq());
+}
+
+void AVillagePlayerController::ServerRequestInnateSkill_Implementation(uint16 ClientSeq)
+{
+    if (!HasAuthority()) return;
+    if (!Fighter && GetPawn()) EnsureFighterBound(GetPawn());
+    if (ClientSeq != 0 && ClientSeq == LastAcceptedSkillSeq) return;
+    if (ExecuteAuthoritativeSkill(ClientSeq != 0 ? ClientSeq : NextActionSeq()) && ClientSeq != 0)
+        LastAcceptedSkillSeq = ClientSeq;
+}
+
+bool AVillagePlayerController::ExecuteAuthoritativeSkill(uint16 ActionSeq)
+{
+    if (!HasAuthority() || !UsesModernCombat() || !Fighter || !Animation || ActiveAction
         || (GuardTransition && Animation->Montage_IsActive(GuardTransition)) || bGuardHeld
         || !Fighter->HasMainHand() || !Fighter->Combat->CanAct()
         || Fighter->GetCharacterMovement()->IsFalling())
@@ -67,13 +88,14 @@ bool AVillagePlayerController::TryUseInnateSkill()
         return false;
     if (Stats.SkillId == TEXT("quickstep"))
     {
-        if (!TriggerDodge()) return false;
+        if (!ExecuteAuthoritativeDodge(ActionSeq, FVector::ZeroVector)) return false;
     }
     else if (Stats.SkillId == TEXT("barbaric_roar"))
     {
         ActiveAction = Fighter->PlayWeaponAction(Profile->Equip, 1.4f, .08f, .14f);
         if (!ActiveAction) return false;
         Fighter->Combat->BeginDamageBuff(1.18f, 8.f);
+        Fighter->MulticastPlaySkill(ActionSeq, Profile->ItemId, Stats.SkillId, -1);
     }
     else
     {
@@ -86,6 +108,7 @@ bool AVillagePlayerController::TryUseInnateSkill()
         NextSkillHit = (Attack.ContactStart + Attack.ContactEnd) * .5f;
         if (Skill->Dash > 0.f)
             BeginDodgeMovement(Fighter->GetActorForwardVector(), Skill->Dash);
+        Fighter->MulticastPlaySkill(ActionSeq, Profile->ItemId, Stats.SkillId, Skill->Attack);
     }
     SkillReadyAt.Add(Stats.SkillId, GetWorld()->GetTimeSeconds() + Stats.SkillCooldown);
     return true;
@@ -93,11 +116,9 @@ bool AVillagePlayerController::TryUseInnateSkill()
 
 bool AVillagePlayerController::TriggerDodge(FVector Direction)
 {
-    if (!UsesModernCombat() || !CanStartCombatInput() || !Fighter || !Animation || ActiveAction
-        || DodgeRemaining > 0.f || !Fighter->Combat->CanAct() || Fighter->GetCharacterMovement()->IsFalling())
+    if (!UsesModernCombat() || !CanStartCombatInput() || !Fighter || !Animation)
         return false;
-
-    if (Direction.IsNearlyZero())
+    if (Direction.IsNearlyZero() && IsLocalController())
     {
         Direction = FVector(float(IsInputKeyDown(EKeys::W)) - float(IsInputKeyDown(EKeys::S)),
             float(IsInputKeyDown(EKeys::D)) - float(IsInputKeyDown(EKeys::A)), 0.);
@@ -105,6 +126,31 @@ bool AVillagePlayerController::TriggerDodge(FVector Direction)
         if (Direction.IsNearlyZero())
             Direction = -Fighter->GetActorForwardVector();
     }
+    if (!HasAuthority())
+    {
+        ServerRequestDodge(NextActionSeq(), Direction.GetSafeNormal2D());
+        return true;
+    }
+    return ExecuteAuthoritativeDodge(NextActionSeq(), Direction);
+}
+
+void AVillagePlayerController::ServerRequestDodge_Implementation(uint16 ClientSeq, FVector_NetQuantizeNormal Direction)
+{
+    if (!HasAuthority()) return;
+    if (!Fighter && GetPawn()) EnsureFighterBound(GetPawn());
+    if (ClientSeq != 0 && ClientSeq == LastAcceptedDodgeSeq) return;
+    if (ExecuteAuthoritativeDodge(ClientSeq != 0 ? ClientSeq : NextActionSeq(), FVector(Direction)) && ClientSeq != 0)
+        LastAcceptedDodgeSeq = ClientSeq;
+}
+
+bool AVillagePlayerController::ExecuteAuthoritativeDodge(uint16 ActionSeq, FVector Direction)
+{
+    if (!HasAuthority() || !UsesModernCombat() || !Fighter || !Animation || ActiveAction
+        || DodgeRemaining > 0.f || !Fighter->Combat->CanAct() || Fighter->GetCharacterMovement()->IsFalling())
+        return false;
+
+    if (Direction.IsNearlyZero())
+        Direction = -Fighter->GetActorForwardVector();
     bRiposteReady = bGuardHeld = bGuardActive = false;
     GuardTransition = nullptr;
     Fighter->SetWeaponGuard(false);
@@ -112,6 +158,7 @@ bool AVillagePlayerController::TriggerDodge(FVector Direction)
     BeginDodgeMovement(Direction, BaseDodgeDistance * Fighter->Combat->GetEquipment().DodgeDistance);
     if (const auto* Profile = Fighter->GetWeaponProfile())
         Fighter->PlayWeaponAction(Profile->CrouchIdle, 1.f, .06f, .10f);
+    Fighter->MulticastPlayDodge(ActionSeq);
     return true;
 }
 
@@ -144,6 +191,7 @@ void AVillagePlayerController::UpdateSkillAndDodge(float Delta)
 
 void AVillagePlayerController::ResolveSkillStrike(FName SkillId)
 {
+    if (!HasAuthority() || !Fighter || !Fighter->Combat) return;
     const auto& Skill = Skills.FindChecked(SkillId);
     const FVector Origin = Fighter->GetActorLocation();
     const FVector Forward = FRotator(0, GetControlRotation().Yaw, 0).Vector();
@@ -152,13 +200,15 @@ void AVillagePlayerController::ResolveSkillStrike(FName SkillId)
     GetWorld()->OverlapMultiByObjectType(Contacts, Origin, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
         FCollisionShape::MakeSphere(Skill.Range), Query);
 
+    auto* Source = Fighter->Combat.Get();
     TArray<AActor*> Targets;
     for (const auto& Contact : Contacts)
     {
         auto* Target = Contact.GetActor();
-        if (!Target || Targets.Contains(Target)) continue;
+        if (!Target || Target == Fighter || Targets.Contains(Target)) continue;
         const auto* Combat = Target->FindComponentByClass<UCombatAttributeComponent>();
-        if (!Combat || !Combat->IsHostileNPC() || Combat->GetHP() <= 0.f) continue;
+        const bool bEffectivePvP = Source->IsPvPEnabled() && Combat && Combat->IsPvPEnabled();
+        if (!UCombatAttributeComponent::CanDamageTarget(Source, Combat, bEffectivePvP)) continue;
         const FVector Offset = Target->GetActorLocation() - Origin;
         if (FMath::Abs(Offset.Z) > 150.f || Offset.SizeSquared2D() > FMath::Square(Skill.Range)
             || FVector::DotProduct(Forward, Offset.GetSafeNormal2D()) < Skill.ArcDot)
@@ -177,7 +227,6 @@ void AVillagePlayerController::ResolveSkillStrike(FName SkillId)
         Targets.SetNum(1);
     }
 
-    auto* Source = Fighter->Combat.Get();
     const auto& Stats = Source->GetEquipment();
     auto Spec = Source->MakeAttackHit(0.f, 0.f, Skill.Damage * Stats.SkillDamageMultiplier);
     Spec.PoiseDamage = Stats.PoiseDamage * Skill.Poise;
@@ -191,6 +240,7 @@ void AVillagePlayerController::ResolveSkillStrike(FName SkillId)
     {
         auto* Combat = Target->FindComponentByClass<UCombatAttributeComponent>();
         auto Hit = Spec;
+        Hit.bAllowPvP = Source->IsPvPEnabled() && Combat->IsPvPEnabled();
         if (SkillId == TEXT("ghost_step") && Combat->GetStatus(ECombatStatus::Frostbite).ActiveRemaining > 0.f)
             Hit.RawDamage += Stats.Damage * .55f;
         const auto Result = Combat->ApplyCombatHit(Hit);

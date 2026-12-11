@@ -17,6 +17,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/Texture2D.h"
+#include "Extraction/LootContainerActor.h"
 #include "Game/DarkerPlayerController.h"
 #include "Core/DarkerSaveGame.h"
 #include "Misc/CommandLine.h"
@@ -690,6 +691,14 @@ void UDarkerInventoryScreenWidget::QuickAction(K From, const FDarkerGridEntry& E
         Choices.Add(K::Pouch);
     for (const auto To : Choices)
     {
+        if (From == K::Loot && To == K::Backpack && Controller() && Controller()->GetActiveLootContainer()
+            && Controller()->GetNetMode() != NM_Standalone)
+        {
+            Controller()->ServerRequestTakeLootItem(Controller()->GetActiveLootContainer(), Id);
+            ShowMessage(TEXT("◆ 已向服务器请求拾取。"), false);
+            Refresh();
+            return;
+        }
         if (!Instance->QuickMove(From, To, Id, Error))
             continue;
         SelectedContainer = To;

@@ -22,21 +22,27 @@ void SetInfusionAppearance(UStaticMeshComponent& Blade, FName Infusion)
             TEXT("/Game/FantasyWeapons/Materials/%s.%s"), *Name, *Name));
     }
     Blade.EmptyOverrideMaterials();
-    Blade.bDisallowNanite = Rim != nullptr;
-    Blade.SetOverlayMaterial(Rim);
+    const bool bIsFrost = Infusion == TEXT("Frost");
+    const bool bIsBlood = Infusion == TEXT("Blood");
+    // Preserve Frost overlay asset & emission for M7 parity while eliminating neon-pink Blood overlay.
+    UMaterialInterface* OverlayToApply = bIsBlood ? nullptr : Rim;
+    Blade.bDisallowNanite = OverlayToApply != nullptr;
+    Blade.SetOverlayMaterial(OverlayToApply);
     if (!Rim) return;
 
-    // Keep forged steel dark and grounded with a restrained metallic infusion tint (avoid neon lightsaber glow).
     FLinearColor Color;
     if (!Rim->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("RimColor")), Color)) return;
     const FLinearColor ClampedTint(
         FMath::Clamp(Color.R, 0.f, 1.f),
         FMath::Clamp(Color.G, 0.f, 1.f),
         FMath::Clamp(Color.B, 0.f, 1.f), 1.f);
-    if (auto* DynamicRim = UMaterialInstanceDynamic::Create(Rim, &Blade))
+    if (OverlayToApply && !bIsFrost)
     {
-        DynamicRim->SetVectorParameterValue(TEXT("RimColor"), ClampedTint * 0.45f);
-        Blade.SetOverlayMaterial(DynamicRim);
+        if (auto* DynamicRim = UMaterialInstanceDynamic::Create(Rim, &Blade))
+        {
+            DynamicRim->SetVectorParameterValue(TEXT("RimColor"), ClampedTint * 0.25f);
+            Blade.SetOverlayMaterial(DynamicRim);
+        }
     }
     for (int32 Slot = 0; Slot < Blade.GetNumMaterials(); ++Slot)
     {
@@ -44,22 +50,57 @@ void SetInfusionAppearance(UStaticMeshComponent& Blade, FName Infusion)
         if (!Original || Original->GetFName() != TEXT("MI_M7ForgedSteel")) continue;
         if (auto* Steel = Blade.CreateDynamicMaterialInstance(Slot))
         {
-            Steel->SetVectorParameterValue(TEXT("FinishColor"), FLinearColor(.09f, .09f, .10f) + ClampedTint * .20f);
-            Steel->SetVectorParameterValue(TEXT("InfusionEmission"), ClampedTint * .04f);
+            if (bIsFrost)
+            {
+                Steel->SetVectorParameterValue(TEXT("FinishColor"), FLinearColor(.09f, .10f, .14f) + ClampedTint * .22f);
+                Steel->SetVectorParameterValue(TEXT("InfusionEmission"), ClampedTint * .48f);
+            }
+            else if (bIsBlood)
+            {
+                // Grounded dark iron forged blade with subtle dried-blood specular tint (zero neon pink).
+                Steel->SetVectorParameterValue(TEXT("FinishColor"), FLinearColor(.10f, .032f, .036f));
+                Steel->SetVectorParameterValue(TEXT("InfusionEmission"), FLinearColor(.032f, .004f, .005f));
+            }
+            else
+            {
+                Steel->SetVectorParameterValue(TEXT("FinishColor"), FLinearColor(.09f, .09f, .10f) + ClampedTint * .16f);
+                Steel->SetVectorParameterValue(TEXT("InfusionEmission"), ClampedTint * .035f);
+            }
         }
     }
 }
 }
 
+void ADarkSwordCharacter::SetBladeInfusionAppearance(FName Infusion)
+{
+    if (Blade)
+        SetInfusionAppearance(*Blade, Infusion);
+}
+
+void AVillagePlayerController::ServerSyncLoadout_Implementation(FName MainHandItemId, FName OffHandItemId, FName InfusionAppearance, bool bStowed)
+{
+    if (!HasAuthority()) return;
+    if (!Fighter && GetPawn()) EnsureFighterBound(GetPawn());
+    if (!Fighter) return;
+    ApplyLoadout(MainHandItemId, OffHandItemId, InfusionAppearance);
+    Fighter->SetReplicatedLoadout(MainHandItemId, OffHandItemId, InfusionAppearance, bStowed);
+}
+
 void AVillagePlayerController::ApplyLoadout(FName MainHandItemId, FName OffHandItemId, FName InfusionAppearance)
 {
     if (!Fighter || !Animation) return;
+    if (!HasAuthority())
+    {
+        ServerSyncLoadout(MainHandItemId, OffHandItemId, InfusionAppearance, false);
+        return;
+    }
     const bool bChangeAppearance = !bLoadoutApplied || AppliedInfusionAppearance != InfusionAppearance
         || AppliedMainHand != MainHandItemId;
     if (bLoadoutApplied && AppliedMainHand == MainHandItemId && AppliedOffHand == OffHandItemId)
     {
         if (bChangeAppearance) SetInfusionAppearance(*Fighter->Blade, InfusionAppearance);
         AppliedInfusionAppearance = InfusionAppearance;
+        Fighter->SetReplicatedLoadout(MainHandItemId, OffHandItemId, InfusionAppearance, false);
         return;
     }
     UWeaponAnimProfile* Next = nullptr;
@@ -98,6 +139,7 @@ void AVillagePlayerController::ApplyLoadout(FName MainHandItemId, FName OffHandI
     AppliedOffHand = OffHandItemId;
     AppliedInfusionAppearance = InfusionAppearance;
     bLoadoutApplied = true;
+    Fighter->SetReplicatedLoadout(MainHandItemId, OffHandItemId, InfusionAppearance, false);
 }
 
 const FWeaponAttack* AVillagePlayerController::GetAttack() const
@@ -132,6 +174,8 @@ void AVillagePlayerController::PlayCounter()
         bCounter = true;
         bRiposteReady = bGuardActive = false;
         GuardTransition = nullptr;
+        if (HasAuthority())
+            Fighter->MulticastPlaySwing(NextActionSeq(), Profile->ItemId, 0, true, 1.f);
         UE_LOG(LogTemp, Display, TEXT("M3 guard counter started with %s"), *Profile->ItemId.ToString());
     }
 }
@@ -150,6 +194,11 @@ void AVillagePlayerController::ReceiveCombatEvent(EWeaponCombatEvent Event)
 
 void AVillagePlayerController::UpdateWeaponGuard()
 {
+    if (!HasAuthority())
+    {
+        bGuardActive = Fighter->Combat->IsGuarding();
+        return;
+    }
     const auto* Profile = Fighter->GetWeaponProfile();
     if (GuardTransition && !Animation->Montage_IsActive(GuardTransition)) GuardTransition = nullptr;
     const bool bCanGuard = Profile && Fighter->HasOffHand() && Fighter->Combat->CanBlock()
@@ -159,8 +208,11 @@ void AVillagePlayerController::UpdateWeaponGuard()
         bGuardActive = false;
         Fighter->SetWeaponGuard(false);
         if (bCanGuard)
+        {
             GuardTransition = Fighter->PlayWeaponAction(Profile->GuardEnd, 1.f, .16f, .20f,
                 Fighter->HasOffHand() ? Profile->ShieldGuardEnd.Get() : nullptr);
+            Fighter->MulticastPlayGuardTransition(false);
+        }
     }
     else if (!bGuardActive && bGuardHeld && bCanGuard && !GuardTransition)
     {
@@ -168,6 +220,7 @@ void AVillagePlayerController::UpdateWeaponGuard()
             Fighter->HasOffHand() ? Profile->ShieldGuardStart.Get() : nullptr);
         bGuardActive = true;
         Fighter->SetWeaponGuard(true);
+        Fighter->MulticastPlayGuardTransition(true);
     }
     if (bRiposteReady && Fighter->Combat->GetEvent() != EWeaponCombatEvent::Block) bRiposteReady = false;
     Fighter->Combat->SetBusy(ActiveAction != nullptr || GuardTransition != nullptr);

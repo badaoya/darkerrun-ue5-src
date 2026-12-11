@@ -14,6 +14,12 @@ class VILLAGEPLAYER_API UCombatAttributeComponent : public UActorComponent
 public:
     static constexpr float StatusThreshold = 100.f;
     UCombatAttributeComponent();
+    void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    bool HasCombatAuthority() const;
+    static bool CanDamageTarget(const UCombatAttributeComponent* Attacker, const UCombatAttributeComponent* Defender, bool bPvPEnabled);
+    void SetPvPEnabled(bool bEnabled);
+    bool IsPvPEnabled() const { return bPvPEnabled; }
+    uint16 GetEventSequence() const { return ReplicatedEvent.Sequence; }
     void Initialize(float Health, float Poise);
     void SetPlayerEquipment(const FCombatEquipment& Stats, bool bRefillHealth);
     const FCombatEquipment& GetEquipment() const { return Equipment; }
@@ -35,12 +41,12 @@ public:
     void SetBusy(bool bInAction) { bBusy = bInAction; }
     void MarkHostileNPC() { bHostileNPC = true; }
     bool IsHostileNPC() const { return bHostileNPC; }
-    void SetGuarding(bool bInGuard) { bGuarding = bInGuard && Equipment.bCanBlock; }
+    void SetGuarding(bool bInGuard);
     bool IsGuarding() const { return bGuarding; }
     float GetHP() const { return HP; }
     float GetMaxHP() const { return MaxHP; }
     float GetGuardPoise() const { return GuardPoise; }
-    float GetMaxGuardPoise() const { return Equipment.GuardPoise; }
+    float GetMaxGuardPoise() const { return MaxGuardPoise > 0.f ? MaxGuardPoise : Equipment.GuardPoise; }
     bool CanBlock() const { return Equipment.bCanBlock; }
     float GetPoise() const { return Poise; }
     EWeaponCombatEvent GetEvent() const { return EventRemaining > 0.f ? LastEvent : EWeaponCombatEvent::None; }
@@ -51,10 +57,11 @@ protected:
     void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    UFUNCTION() void OnRep_ReplicatedEvent();
     void EndHitstop();
     void ReactToNearbyBleed();
     FCombatEquipment Equipment;
-    FStatusBuildupState Statuses[4];
+    UPROPERTY(Replicated) FStatusBuildupState Statuses[4];
     ECombatStatus CoatingStatus = ECombatStatus::None;
     FGuid CoatedWeapon;
     float CoatingBuildup = 0.f, CoatingRemaining = 0.f;
@@ -62,12 +69,21 @@ private:
     float HealPerSecond = 0.f, HealRemaining = 0.f;
     float AttackBuffMultiplier = 1.f, AttackBuffRemaining = 0.f, BleedBuffRemaining = 0.f;
     float InvulnerableRemaining = 0.f, RotTickTime = 0.f;
-    float HP = 100.f, MaxHP = 100.f;
-    float Poise = 100.f, BasePoise = 100.f, GuardPoise = 0.f;
+    UPROPERTY(Replicated) float HP = 100.f;
+    UPROPERTY(Replicated) float MaxHP = 100.f;
+    UPROPERTY(Replicated) float Poise = 100.f;
+    UPROPERTY(Replicated) float BasePoise = 100.f;
+    UPROPERTY(Replicated) float GuardPoise = 0.f;
+    UPROPERTY(Replicated) float MaxGuardPoise = 0.f;
     float GuardPoiseFraction = 1.f;
     float RecoveryDelay = 0.f, LockRemaining = 0.f, EventRemaining = 0.f;
     double HitstopEndsAt = 0.;
     float PreHitstopDilation = 1.f, PreHitstopMeshRate = 1.f;
-    bool bBusy = false, bGuarding = false, bHostileNPC = false;
+    bool bBusy = false;
+    UPROPERTY(Replicated) bool bGuarding = false;
+    UPROPERTY(Replicated) bool bHostileNPC = false;
+    UPROPERTY(Replicated) bool bPvPEnabled = false;
+    UPROPERTY(ReplicatedUsing=OnRep_ReplicatedEvent) FReplicatedCombatEvent ReplicatedEvent;
+    uint16 LastProcessedEventSeq = 0;
     EWeaponCombatEvent LastEvent = EWeaponCombatEvent::None;
 };

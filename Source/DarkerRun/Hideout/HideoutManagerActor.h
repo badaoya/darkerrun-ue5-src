@@ -6,6 +6,8 @@
 
 enum class EHideoutStation : uint8 { None, Stash, Forge, ExpeditionBoard };
 
+class AHideoutFortificationSlot;
+
 UCLASS()
 class DARKERRUN_API AHideoutManagerActor : public AActor
 {
@@ -14,11 +16,14 @@ public:
     AHideoutManagerActor();
     void ApplyHideoutTier(int32 Tier);
     EHideoutStation FindStation(const APawn& Pawn) const;
+    AHideoutFortificationSlot* FindFortificationSlot(const APawn& Pawn) const;
 
 protected:
     void BeginPlay() override;
 
 private:
+    void EnsureStage2CampScenery();
+    void EnsureFortificationSlots();
     UPROPERTY(EditInstanceOnly, Category="Hideout") TArray<TObjectPtr<AActor>> TierOneOnly;
     UPROPERTY(EditInstanceOnly, Category="Hideout") TArray<TObjectPtr<AActor>> TierTwoPlus;
     UPROPERTY(EditInstanceOnly, Category="Hideout") TArray<TObjectPtr<AActor>> TierThree;

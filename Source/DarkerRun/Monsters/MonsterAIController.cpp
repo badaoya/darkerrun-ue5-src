@@ -5,6 +5,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -62,18 +63,53 @@ void AMonsterAIController::Attack(AMonsterCharacter& Mob, bool bRiposte)
     const auto& Def = *Mob.GetDefinition();
     const auto& Profile = *Mob.GetWeaponProfile();
     const int32 Step = Def.AttackOrder.IsEmpty() ? 0 : Def.AttackOrder[StrikeIndex++ % Def.AttackOrder.Num()];
-    const auto& Strike = bRiposte ? Profile.GuardCounter :
-        Profile.Attacks[FMath::Clamp(Def.AttackOrder.IsEmpty() ? StrikeIndex++ % Profile.Attacks.Num() : Step, 0, Profile.Attacks.Num() - 1)];
+    const int32 AttackIdx = FMath::Clamp(Def.AttackOrder.IsEmpty() ? StrikeIndex++ % Profile.Attacks.Num() : Step, 0, Profile.Attacks.Num() - 1);
+    const auto& Strike = bRiposte ? Profile.GuardCounter : Profile.Attacks[AttackIdx];
     StrikeMontage = Mob.StartWeaponSwing(Strike, Def.AttackSpeed, Def.DamageMultiplier);
+    if (StrikeMontage && Mob.HasAuthority())
+        Mob.MulticastPlaySwing(static_cast<uint16>((StrikeIndex & 0x7FFF) + 1), Profile.ItemId, AttackIdx + 1, bRiposte, Def.AttackSpeed);
     Enter(StrikeMontage ? EMonsterState::Windup : EMonsterState::Alert, .28f);
+}
+
+ADarkSwordCharacter* AMonsterAIController::SelectTargetPlayer(const AMonsterCharacter& Mob) const
+{
+    if (!GetWorld()) return nullptr;
+    ADarkSwordCharacter* BestVisible = nullptr;
+    ADarkSwordCharacter* BestAny = nullptr;
+    double BestVisibleDistSq = TNumericLimits<double>::Max();
+    double BestAnyDistSq = TNumericLimits<double>::Max();
+    const FVector Origin = Mob.GetActorLocation();
+    const float MaxSight = Mob.GetDefinition() ? Mob.GetDefinition()->Sight : 1200.f;
+    for (TActorIterator<ADarkSwordCharacter> It(GetWorld()); It; ++It)
+    {
+        ADarkSwordCharacter* Candidate = *It;
+        if (!IsValid(Candidate) || Candidate == &Mob || !Candidate->Combat) continue;
+        if (Candidate->Combat->IsHostileNPC() || Candidate->Combat->GetHP() <= 0.f) continue;
+        const double DistSq = FVector::DistSquared2D(Candidate->GetActorLocation(), Origin);
+        if (DistSq < BestAnyDistSq)
+        {
+            BestAnyDistSq = DistSq;
+            BestAny = Candidate;
+        }
+        if (DistSq <= FMath::Square(double(MaxSight))
+            && FMath::Abs(Candidate->GetActorLocation().Z - Origin.Z) < 145.
+            && CanSee(Mob, *Candidate) && DistSq < BestVisibleDistSq)
+        {
+            BestVisibleDistSq = DistSq;
+            BestVisible = Candidate;
+        }
+    }
+    return BestVisible ? BestVisible : BestAny;
 }
 
 void AMonsterAIController::Tick(float Delta)
 {
     Super::Tick(Delta);
+    if (!HasAuthority()) return;
     auto* Mob = Cast<AMonsterCharacter>(GetPawn());
-    auto* Target = Cast<ADarkSwordCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
-    if (!Mob || !Mob->GetDefinition() || !Target) return;
+    if (!Mob || !Mob->GetDefinition()) return;
+    auto* Target = SelectTargetPlayer(*Mob);
+    if (!Target) return;
     TickProjectile(*Mob, *Target, Delta);
     if (State == EMonsterState::Dead || Target->Combat->GetHP() <= 0.f) return;
     if (Mob->Combat->IsFrozen()) return;
@@ -163,7 +199,10 @@ void AMonsterAIController::Tick(float Delta)
     else if (State == EMonsterState::Idle || State == EMonsterState::Patrol) Enter(EMonsterState::Alert, .32f);
     else if (StateTime <= 0.f)
     {
-        Move(*Mob, Destination, Range > Def.StrikeDistance ? Def.Speed : 0.f, Delta);
+        // Keep clean blade-reach spacing so humanoid enemies do not clip inside the first-person camera.
+        constexpr double MinCombatSpacing = 126.;
+        const float MoveSpeed = Range > FMath::Max(double(Def.StrikeDistance), MinCombatSpacing) ? Def.Speed : 0.f;
+        Move(*Mob, Destination, MoveSpeed, Delta);
         if (Mob->Combat->CanAct() && StartTechnique(*Mob, *Target, Range)) { }
         else if (Range > Def.StrikeDistance || ((Def.Technique == EMonsterTechnique::Bolt) && Range > 160.))
             Enter(EMonsterState::Chase);

@@ -16,6 +16,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "DungeonDuel.h"
 #include "Engine/Texture2D.h"
+#include "EngineUtils.h"
 #include "Game/DarkerGameMode.h"
 #include "Game/DarkerPlayerController.h"
 #include "Monsters/MonsterCharacter.h"
@@ -323,6 +324,20 @@ void UDarkerBattleHUDWidget::Refresh(const ADarkerPlayerController& Controller)
     const auto* Mode = Pawn ? GetWorld()->GetAuthGameMode<ADarkerGameMode>() : nullptr;
     const auto* Boss = Attributes && Health > 0.f && Mode ? Mode->FindEngagedBoss(*Pawn) : nullptr;
     const auto* Monster = Boss ? Boss : (Attributes && Health > 0.f && Mode ? Mode->FindEnemy(*Pawn) : nullptr);
+    if (!Monster && !Mode && Pawn && Attributes && Health > 0.f && GetWorld())
+    {
+        double ClosestSq = FMath::Square(650.);
+        for (TActorIterator<AMonsterCharacter> It(GetWorld()); It; ++It)
+        {
+            const auto* Candidate = *It;
+            if (!IsValid(Candidate) || !Candidate->Combat || Candidate->Combat->GetHP() <= 0.f) continue;
+            const FVector Offset = Candidate->GetActorLocation() - Pawn->GetActorLocation();
+            if (FVector::DotProduct(Offset.GetSafeNormal2D(), Pawn->GetActorForwardVector()) < .28 || Offset.SizeSquared2D() >= ClosestSq)
+                continue;
+            Monster = Candidate;
+            ClosestSq = Offset.SizeSquared2D();
+        }
+    }
     const bool bDuelVisible = Duel && Duel->IsEnemyAlive() && Duel->GetPhase() != EDuelPhase::Lost;
     Show(*EnemyPanel, Monster || bDuelVisible);
     if (Monster || bDuelVisible)

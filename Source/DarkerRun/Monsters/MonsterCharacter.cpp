@@ -6,25 +6,116 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/DarkerGameInstance.h"
 #include "Core/DarkerSaveGame.h"
+#include "EngineUtils.h"
 #include "Game/DarkerGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Net/UnrealNetwork.h"
 #include "SwordViewPose.h"
 #include "WeaponTraceComponent.h"
 
 AMonsterCharacter::AMonsterCharacter()
 {
     PrimaryActorTick.bCanEverTick = true;
+    bReplicates = true;
+    SetReplicateMovement(true);
     AIControllerClass = AMonsterAIController::StaticClass();
     AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
     bUseControllerRotationYaw = false;
 }
 
+void AMonsterCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AMonsterCharacter, ReplicatedMonsterId);
+    DOREPLIFETIME(AMonsterCharacter, SpawnId);
+    DOREPLIFETIME(AMonsterCharacter, bRegionalPhaseTwo);
+}
+
+void AMonsterCharacter::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!HasAuthority() && !ReplicatedMonsterId.IsNone() && !Definition)
+        OnRep_ReplicatedMonsterId();
+}
+
 void AMonsterCharacter::SetMonsterIdentity(UMonsterDefinition& InDefinition, FName InSpawnId)
 {
     Definition = &InDefinition;
+    ReplicatedMonsterId = InDefinition.Id;
     SpawnId = InSpawnId;
     PatrolOrigin = GetActorLocation();
+}
+
+void AMonsterCharacter::OnRep_ReplicatedMonsterId()
+{
+    if (ReplicatedMonsterId.IsNone()) return;
+    if (!Definition)
+        Definition = UMonsterDefinition::CreateNative(this, ReplicatedMonsterId);
+    if (!Definition) return;
+    SetActorScale3D(FVector(Definition->VisualScale));
+    if (Definition->Skin && Definition->Skin != GetMesh()->GetSkeletalMeshAsset())
+        GetMesh()->SetSkeletalMeshAsset(Definition->Skin);
+    ApplyCryptGuardianVisuals();
+    Walk = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/Walk_F.Walk_F"));
+    if (Definition->bShield)
+        MountShield(TEXT("t1_round_shield"));
+    MountWeapon(Definition->Weapon, Definition->bShield);
+    EnableCombatTarget();
+    UpdateLocomotion(false);
+}
+
+void AMonsterCharacter::ApplyCryptGuardianVisuals()
+{
+    if (!Definition || !Definition->Skin) return;
+    const auto& Materials = Definition->Skin->GetMaterials();
+    const bool bCryptGuardian = Definition->MapId == EDarkerMap::DepthsBelow || Definition->Id == TEXT("m_shield_guard");
+    UMaterialInterface* BlackHair = bCryptGuardian
+        ? LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/ModularMedievalNPC/CharacterParts/Materials/M_ma_beard_01_black.M_ma_beard_01_black"))
+        : nullptr;
+    for (int32 Index = 0; Index < Materials.Num(); ++Index)
+    {
+        const FString Slot = Materials[Index].MaterialSlotName.ToString();
+        if (Definition->Tunic && Slot.StartsWith(TEXT("SK_Chest_")))
+            GetMesh()->SetMaterial(Index, Definition->Tunic);
+
+        if (bCryptGuardian)
+        {
+            if (Slot.StartsWith(TEXT("SK_Chest_")))
+            {
+                if (auto* Dyn = GetMesh()->CreateDynamicMaterialInstance(Index))
+                {
+                    Dyn->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.08f, 0.075f, 0.085f, 1.f));
+                    Dyn->SetScalarParameterValue(TEXT("Metallic"), 0.25f);
+                    Dyn->SetScalarParameterValue(TEXT("Roughness"), 0.62f);
+                }
+            }
+            else if (Slot.StartsWith(TEXT("SK_Arm_")))
+            {
+                if (auto* Dyn = GetMesh()->CreateDynamicMaterialInstance(Index))
+                    Dyn->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.10f, 0.095f, 0.095f, 1.f));
+            }
+            else if (Slot.StartsWith(TEXT("SK_Leg_")))
+            {
+                if (auto* Dyn = GetMesh()->CreateDynamicMaterialInstance(Index))
+                    Dyn->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.07f, 0.07f, 0.075f, 1.f));
+            }
+            else if (Slot.StartsWith(TEXT("SK_Hair_")))
+            {
+                if (BlackHair)
+                    GetMesh()->SetMaterial(Index, BlackHair);
+                if (auto* Dyn = GetMesh()->CreateDynamicMaterialInstance(Index))
+                    Dyn->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.025f, 0.022f, 0.022f, 1.f));
+            }
+            else if (Slot.StartsWith(TEXT("SK_Hat_")))
+            {
+                for (int32 LOD = 0; LOD < Definition->Skin->GetLODNum(); ++LOD)
+                    GetMesh()->ShowMaterialSection(Index, Index, false, LOD);
+            }
+        }
+    }
 }
 
 void AMonsterCharacter::Initialize(UMonsterDefinition& InDefinition, FName InSpawnId)
@@ -32,14 +123,10 @@ void AMonsterCharacter::Initialize(UMonsterDefinition& InDefinition, FName InSpa
     SetMonsterIdentity(InDefinition, InSpawnId);
     SetActorScale3D(FVector(Definition->VisualScale));
     if (Definition->Skin != GetMesh()->GetSkeletalMeshAsset()) GetMesh()->SetSkeletalMeshAsset(Definition->Skin);
-    if (Definition->Tunic)
-    {
-        const auto& Materials = Definition->Skin->GetMaterials();
-        for (int32 Index = 0; Index < Materials.Num(); ++Index)
-            if (Materials[Index].MaterialSlotName.ToString().StartsWith(TEXT("SK_Chest_")))
-                GetMesh()->SetMaterial(Index, Definition->Tunic);
-    }
+    ApplyCryptGuardianVisuals();
     Walk = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/Walk_F.Walk_F"));
+    if (Definition->bShield)
+        MountShield(TEXT("t1_round_shield"));
     MountWeapon(Definition->Weapon, Definition->bShield);
     WeaponTrace->DeflectedSeconds = Definition->DeflectedSeconds;
     Combat->Initialize(Definition->MaxHP, Definition->MaxPoise);
@@ -145,21 +232,26 @@ void AMonsterCharacter::PersistCorpse()
 
 void AMonsterCharacter::TickDeathCloud(float Delta)
 {
-    if (Definition->Technique != EMonsterTechnique::RotCloud || DeathCloudClock >= 4.f) return;
+    if (!HasAuthority() || Definition->Technique != EMonsterTechnique::RotCloud || DeathCloudClock >= 4.f) return;
     DeathCloudClock += Delta;
     if (DeathCloudClock < DeathCloudNextPulse) return;
     DeathCloudNextPulse += 1.f;
-    auto* Player = Cast<ADarkSwordCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
-    if (!Player || FVector::DistSquared(Player->GetActorLocation(), GetActorLocation()) > FMath::Square(235.)) return;
-    FCollisionQueryParams Query(SCENE_QUERY_STAT(RotCloud), false, this);
-    Query.AddIgnoredActor(Player);
-    if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Player->GetActorLocation(), ECC_Visibility, Query)) return;
-    FCombatHitSpec Hit;
-    Hit.RawDamage = 2.f;
-    Hit.Status = ECombatStatus::ScarletRot;
-    Hit.StatusBuildup = Definition->StatusBuildup;
-    Hit.SourceLocation = GetActorLocation();
-    Player->Combat->ApplyCombatHit(Hit);
+    for (TActorIterator<ADarkSwordCharacter> It(GetWorld()); It; ++It)
+    {
+        auto* Player = *It;
+        if (!IsValid(Player) || Player == this || !Player->Combat || Player->Combat->IsHostileNPC()) continue;
+        if (FVector::DistSquared(Player->GetActorLocation(), GetActorLocation()) > FMath::Square(235.)) continue;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(RotCloud), false, this);
+        Query.AddIgnoredActor(Player);
+        if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Player->GetActorLocation(), ECC_Visibility, Query)) continue;
+        FCombatHitSpec Hit;
+        Hit.RawDamage = 2.f;
+        Hit.Status = ECombatStatus::ScarletRot;
+        Hit.StatusBuildup = Definition->StatusBuildup;
+        Hit.SourceLocation = GetActorLocation();
+        Hit.InstigatorActor = this;
+        Player->Combat->ApplyCombatHit(Hit);
+    }
 }
 
 void AMonsterCharacter::Tick(float Delta)
@@ -174,7 +266,7 @@ void AMonsterCharacter::Tick(float Delta)
     const float Alpha = FMath::SmoothStep(0.f, .46f, FallElapsed);
     GetMesh()->SetRelativeRotation(FRotator(0, -90, 86.f * Alpha));
     GetMesh()->SetRelativeLocation(FVector(0, 0, -97 + 12.f * Alpha));
-    if (FallElapsed < .46f || FallElapsed < CorpseRetry) return;
+    if (!HasAuthority() || FallElapsed < .46f || FallElapsed < CorpseRetry) return;
     auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>();
     if (!bCorpseSaved) PersistCorpse();
     if (Mode && bCorpseSaved) bFallen = Mode->PlaceCorpse(SpawnId, RolledLoot.GetValue());

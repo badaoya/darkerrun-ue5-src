@@ -3,12 +3,16 @@
 #include "CombatAttributeComponent.h"
 #include "DungeonDuel.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Extraction/DarkerDoorActor.h"
+#include "Extraction/DarkerRunInventoryComponent.h"
 #include "Extraction/ExtractionZoneActor.h"
 #include "Extraction/LootContainerActor.h"
 #include "Game/DarkerAudio.h"
 #include "Game/DarkerGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/InputComponent.h"
+#include "Hideout/HideoutFortificationSlot.h"
 #include "Hideout/HideoutManagerActor.h"
 #include "Hideout/HideoutSubsystem.h"
 #include "Items/DarkerCraftingCatalog.h"
@@ -21,10 +25,21 @@
 #include "UI/DarkerRunSummaryWidget.h"
 #include "UI/DarkerStationPanelWidget.h"
 
+ADarkerPlayerController::ADarkerPlayerController()
+{
+    RunInventory = CreateDefaultSubobject<UDarkerRunInventoryComponent>(TEXT("RunInventory"));
+}
+
 void ADarkerPlayerController::BeginPlay()
 {
     Super::BeginPlay();
-    if (!IsLocalController())
+    if (auto* Instance = GetGameInstance<UDarkerGameInstance>(); Instance && GetWorld())
+    {
+        const EDarkerMap WorldMap = DarkerMaps::Identify(GetWorld()->GetPackage()->GetName());
+        if (WorldMap != EDarkerMap::Unknown && Instance->GetCurrentMap() != WorldMap)
+            Instance->EnterMap(WorldMap);
+    }
+    if (!IsLocalController() || !GetLocalPlayer())
         return;
 #if !UE_BUILD_SHIPPING
     if (FParse::Param(FCommandLine::Get(), TEXT("DarkerM3QA")))
@@ -56,6 +71,13 @@ void ADarkerPlayerController::BeginPlay()
         FApp::SetFixedDeltaTime(1. / 60.);
         FApp::SetUseFixedTimeStep(true);
     }
+    else if (FParse::Param(FCommandLine::Get(), TEXT("DarkerStage2QA")))
+    {
+        FParse::Value(FCommandLine::Get(), TEXT("Stage2Output="), Stage2Output);
+        FApp::SetFixedDeltaTime(1. / 60.);
+        FApp::SetUseFixedTimeStep(true);
+    }
+    FParse::Value(FCommandLine::Get(), TEXT("Stage2NetProbe="), Stage2NetRole);
 #endif
     if (const auto* Instance = GetGameInstance<UDarkerGameInstance>(); Instance && Instance->IsExpedition())
         RunTickHandle = FWorldDelegates::OnWorldPostActorTick.AddUObject(this, &ADarkerPlayerController::UpdateRunAfterActors);
@@ -65,6 +87,14 @@ void ADarkerPlayerController::BeginPlay()
 
 void ADarkerPlayerController::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (ActiveLootContainer.IsValid())
+    {
+        if (HasAuthority())
+            ActiveLootContainer->ServerReleaseLockIfOwner(this);
+        else
+            ServerRequestCloseLoot(ActiveLootContainer.Get());
+        ActiveLootContainer.Reset();
+    }
     if (RunTickHandle.IsValid())
         FWorldDelegates::OnWorldPostActorTick.Remove(RunTickHandle);
     Super::EndPlay(Reason);
@@ -121,12 +151,148 @@ void ADarkerPlayerController::PlayerTick(float DeltaSeconds)
     if (!M4Output.IsEmpty()) TickM4QA(DeltaSeconds);
     if (!M7Output.IsEmpty()) TickM7QA(DeltaSeconds);
     if (!M8Output.IsEmpty()) TickM8QA(DeltaSeconds);
+    if (!Stage2Output.IsEmpty()) TickStage2QA(DeltaSeconds);
+    if (!Stage2NetRole.IsEmpty()) TickStage2NetProbe(DeltaSeconds);
 #endif
 }
 
 EHideoutStation ADarkerPlayerController::FindStation() const
 {
     return GetWorld()->GetSubsystem<UHideoutSubsystem>()->FindStation(GetPawn());
+}
+
+ADarkerDoorActor* ADarkerPlayerController::FindNearbyDoor() const
+{
+    const APawn* LocalPawn = GetPawn();
+    if (!LocalPawn || !GetWorld()) return nullptr;
+    ADarkerDoorActor* Best = nullptr;
+    double BestDistSq = TNumericLimits<double>::Max();
+    for (TActorIterator<ADarkerDoorActor> It(GetWorld()); It; ++It)
+    {
+        if (!IsValid(*It) || !It->CanInteract(*LocalPawn)) continue;
+        const double DistSq = FVector::DistSquared2D(It->GetActorLocation(), LocalPawn->GetActorLocation());
+        if (DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            Best = *It;
+        }
+    }
+    return Best;
+}
+
+ALootContainerActor* ADarkerPlayerController::FindNearbyLoot() const
+{
+    const APawn* LocalPawn = GetPawn();
+    if (!LocalPawn || !GetWorld()) return nullptr;
+    if (const auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>())
+        if (auto* AuthLoot = Mode->FindLoot(*LocalPawn))
+            return AuthLoot;
+    ALootContainerActor* Best = nullptr;
+    double BestDistSq = TNumericLimits<double>::Max();
+    for (TActorIterator<ALootContainerActor> It(GetWorld()); It; ++It)
+    {
+        if (!IsValid(*It) || !It->CanInteract(*LocalPawn)) continue;
+        const double DistSq = FVector::DistSquared2D(It->GetActorLocation(), LocalPawn->GetActorLocation());
+        if (DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            Best = *It;
+        }
+    }
+    return Best;
+}
+
+AHideoutFortificationSlot* ADarkerPlayerController::FindNearbyFortificationSlot() const
+{
+    const APawn* LocalPawn = GetPawn();
+    if (!LocalPawn || !GetWorld()) return nullptr;
+    AHideoutFortificationSlot* Best = nullptr;
+    double BestDistSq = TNumericLimits<double>::Max();
+    for (TActorIterator<AHideoutFortificationSlot> It(GetWorld()); It; ++It)
+    {
+        if (!IsValid(*It) || !It->CanInteract(*LocalPawn)) continue;
+        const double DistSq = FVector::DistSquared2D(It->GetActorLocation(), LocalPawn->GetActorLocation());
+        if (DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            Best = *It;
+        }
+    }
+    return Best;
+}
+
+void ADarkerPlayerController::ServerRequestToggleDoor_Implementation(ADarkerDoorActor* Door)
+{
+    if (!HasAuthority()) return;
+    FString Reason;
+    if (!IsValid(Door) || !Door->TryServerToggle(GetPawn(), Reason))
+    {
+        if (!Reason.IsEmpty()) ClientNotifyStatus(Reason);
+    }
+}
+
+void ADarkerPlayerController::ServerRequestOpenLoot_Implementation(ALootContainerActor* Container)
+{
+    if (!HasAuthority()) return;
+    FString Error;
+    if (!IsValid(Container))
+    {
+        ClientNotifyStatus(TEXT("无效的宝箱目标。"));
+        return;
+    }
+    if (ActiveLootContainer.IsValid() && ActiveLootContainer.Get() != Container)
+        ActiveLootContainer->ServerEndLoot(this);
+    if (!Container->TryServerBeginLoot(this, Error))
+    {
+        ClientNotifyStatus(Error);
+        return;
+    }
+    ActiveLootContainer = Container;
+    ClientNotifyLootOpened(Container);
+}
+
+void ADarkerPlayerController::ServerRequestCloseLoot_Implementation(ALootContainerActor* Container)
+{
+    if (!HasAuthority()) return;
+    if (IsValid(Container))
+        Container->ServerEndLoot(this);
+    if (ActiveLootContainer.Get() == Container)
+        ActiveLootContainer.Reset();
+}
+
+void ADarkerPlayerController::ServerRequestTakeLootItem_Implementation(ALootContainerActor* Container, FGuid ItemId)
+{
+    if (!HasAuthority() || !RunInventory) return;
+    FString Error;
+    if (!IsValid(Container))
+    {
+        ClientNotifyStatus(TEXT("无效的宝箱目标。"));
+        return;
+    }
+    FDarkerGridEntry Taken;
+    if (!Container->TryServerTakeItem(this, ItemId, RunInventory->GetMutableBackpack(), Taken, Error))
+    {
+        ClientNotifyStatus(Error);
+        return;
+    }
+    UE_LOG(LogTemp, Display, TEXT("Stage2 server loot transfer OK controller=%s item=%s guid=%s"),
+        *GetName(), *Taken.Item.ItemId.ToString(), *Taken.Item.InstanceId.ToString(EGuidFormats::Digits));
+}
+
+void ADarkerPlayerController::ClientNotifyLootOpened_Implementation(ALootContainerActor* Container)
+{
+    if (!IsLocalController() || !IsValid(Container)) return;
+    ActiveLootContainer = Container;
+    if (auto* Instance = GetGameInstance<UDarkerGameInstance>())
+        Instance->SelectCorpse(Container->GetCorpseId());
+    if (!Panel)
+        OpenInventory(true, EDarkerContainer::Loot);
+}
+
+void ADarkerPlayerController::ClientNotifyStatus_Implementation(const FString& Message)
+{
+    if (IsLocalController() && !Message.IsEmpty())
+        ShowStatus(Message);
 }
 
 FString ADarkerPlayerController::GetInteractionPrompt() const
@@ -140,9 +306,10 @@ FString ADarkerPlayerController::GetInteractionPrompt() const
         return {};
     if (!Instance->IsLegacyQA() && Instance->IsExpedition())
     {
-        if (const auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>(); Mode && GetPawn())
-            if (const auto* Loot = Mode->FindLoot(*GetPawn()))
-                return Loot->GetCorpseId().IsNone() ? TEXT("[E] 搜刮战利品宝箱") : TEXT("[E] 搜刮尸体战利品");
+        if (const auto* Door = FindNearbyDoor())
+            return Door->GetPromptText();
+        if (const auto* Loot = FindNearbyLoot())
+            return Loot->GetPromptText(this);
         return {};
     }
     if (Instance->IsLegacyQA())
@@ -162,8 +329,11 @@ FString ADarkerPlayerController::GetInteractionPrompt() const
     case EHideoutStation::Stash: return TEXT("[E] 开启永久仓箱");
     case EHideoutStation::Forge: return TEXT("[E] 查看三级打造台");
     case EHideoutStation::ExpeditionBoard: return TEXT("[E] 打开探险出击板");
-    default: return {};
+    default: break;
     }
+    if (const auto* Slot = FindNearbyFortificationSlot())
+        return Slot->GetPromptText();
+    return {};
 }
 
 void ADarkerPlayerController::UseDeparture()
@@ -184,18 +354,39 @@ void ADarkerPlayerController::UseDeparture()
             Widget->SetStation(Station);
             OpenPanel(Widget);
         }
+        else if (const auto* Slot = FindNearbyFortificationSlot())
+        {
+            ShowStatus(FString::Printf(TEXT("防线槽位 [%s] 已就绪（阶段 3 接入建造与材料消耗）"), *Slot->GetSlotId().ToString()));
+        }
         return;
     }
 
     if (Instance->IsExpedition() && GetPlayerHealth() > 0)
     {
-        if (auto* Mode = GetWorld()->GetAuthGameMode<ADarkerGameMode>())
-            if (auto* Loot = Mode->FindLoot(*GetPawn()))
+        if (auto* Door = FindNearbyDoor())
+        {
+            ServerRequestToggleDoor(Door);
+            return;
+        }
+        if (auto* Loot = FindNearbyLoot())
+        {
+            if (GetNetMode() == NM_Standalone)
             {
-                Loot->SetOpened();
+                FString Error;
+                if (!Loot->TryServerBeginLoot(this, Error))
+                {
+                    ShowStatus(Error);
+                    return;
+                }
+                ActiveLootContainer = Loot;
                 Instance->SelectCorpse(Loot->GetCorpseId());
                 OpenInventory(true, EDarkerContainer::Loot);
             }
+            else
+            {
+                ServerRequestOpenLoot(Loot);
+            }
+        }
         return;
     }
 
@@ -240,6 +431,14 @@ void ADarkerPlayerController::ClosePanel()
 {
     if (!Panel)
         return;
+    if (ActiveLootContainer.IsValid())
+    {
+        if (HasAuthority())
+            ActiveLootContainer->ServerEndLoot(this);
+        else
+            ServerRequestCloseLoot(ActiveLootContainer.Get());
+        ActiveLootContainer.Reset();
+    }
     Panel->RemoveFromParent();
     Panel = nullptr;
     GetGameInstance<UDarkerGameInstance>()->SelectCorpse(NAME_None);

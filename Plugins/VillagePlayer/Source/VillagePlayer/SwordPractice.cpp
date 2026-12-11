@@ -8,20 +8,73 @@
 #include "Engine/Canvas.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
+uint16 AVillagePlayerController::NextActionSeq()
+{
+    uint16& Counter = HasAuthority() ? ServerActionSeq : LocalActionSeq;
+    if (++Counter == 0) Counter = 1;
+    return Counter;
+}
+
 void AVillagePlayerController::Swing()
 {
     if (!CanStartCombatInput() || !Animation || !Fighter || !Fighter->HasMainHand()
         || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling()) return;
     if (UsesModernCombat())
     {
-        if (!Fighter->Combat->CanAct()) return;
-        if (bRiposteReady && !ActiveAction) { PlayCounter(); return; }
+        if (!HasAuthority())
+        {
+            const uint16 Seq = NextActionSeq();
+            const bool bQueue = ActiveAction != nullptr;
+            ServerRequestSwing(Seq, bQueue);
+            return;
+        }
+        ExecuteAuthoritativeSwing(NextActionSeq(), ActiveAction != nullptr);
+        return;
     }
     if (bGuardHeld) return;
     if (Duel && (Duel->GetPhase()==EDuelPhase::Lost || Duel->GetPhase()==EDuelPhase::Won)) return;
     if (!ActiveAction) { PlayStrike(1); return; }
     if (const auto* Attack = GetAttack(); Attack && Attack->ChainClose > 0.f && Animation->Montage_GetPosition(ActiveAction) <= Attack->ChainClose)
         bQueuedSwing=true;
+}
+
+void AVillagePlayerController::ServerRequestSwing_Implementation(uint16 ClientSeq, bool bQueued)
+{
+    if (!HasAuthority()) return;
+    if (!Fighter && GetPawn()) EnsureFighterBound(GetPawn());
+    if (!Fighter || !Animation) return;
+    if (ClientSeq != 0 && ClientSeq == LastAcceptedSwingSeq) return;
+    const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.;
+    if (Now - LastServerSwingTime < 0.08 && !bQueued) return;
+    if (ExecuteAuthoritativeSwing(ClientSeq != 0 ? ClientSeq : NextActionSeq(), bQueued))
+    {
+        if (ClientSeq != 0) LastAcceptedSwingSeq = ClientSeq;
+        LastServerSwingTime = Now;
+    }
+}
+
+bool AVillagePlayerController::ExecuteAuthoritativeSwing(uint16 ActionSeq, bool bQueued)
+{
+    if (!HasAuthority() || !Animation || !Fighter || !Fighter->HasMainHand()
+        || bTravelRequested || Fighter->GetCharacterMovement()->IsFalling())
+        return false;
+    if (!Fighter->Combat->CanAct()) return false;
+    if (bRiposteReady && !ActiveAction) { PlayCounter(); return true; }
+    if (bGuardHeld) return false;
+    if (!ActiveAction)
+    {
+        PlayStrike(1);
+        return ActiveAction != nullptr;
+    }
+    if (bQueued)
+    {
+        if (const auto* Attack = GetAttack(); Attack && Attack->ChainClose > 0.f && Animation->Montage_GetPosition(ActiveAction) <= Attack->ChainClose)
+        {
+            bQueuedSwing = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 void AVillagePlayerController::PlayStrike(int32 Step)
@@ -38,6 +91,8 @@ void AVillagePlayerController::PlayStrike(int32 Step)
             ComboStep = Step;
             Strike = Next;
             bQueuedSwing = bCounter = false;
+            if (HasAuthority())
+                Fighter->MulticastPlaySwing(NextActionSeq(), Profile->ItemId, Step, false, 1.f);
         }
         return;
     }

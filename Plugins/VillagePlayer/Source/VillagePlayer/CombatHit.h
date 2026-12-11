@@ -19,12 +19,42 @@ struct FStatusBuildupState
     UPROPERTY() float ActiveRemaining = 0.f;
 };
 
+USTRUCT()
+struct FReplicatedCombatEvent
+{
+    GENERATED_BODY()
+    UPROPERTY() uint16 Sequence = 0;
+    UPROPERTY() EWeaponCombatEvent Event = EWeaponCombatEvent::None;
+};
+
+USTRUCT()
+struct FDarkerReplicatedLoadout
+{
+    GENERATED_BODY()
+    UPROPERTY() FName MainHandItemId = NAME_None;
+    UPROPERTY() FName OffHandItemId = NAME_None;
+    UPROPERTY() FName InfusionAppearance = NAME_None;
+    UPROPERTY() bool bStowed = false;
+    UPROPERTY() uint16 Revision = 0;
+
+    bool operator==(const FDarkerReplicatedLoadout& Other) const
+    {
+        return MainHandItemId == Other.MainHandItemId
+            && OffHandItemId == Other.OffHandItemId
+            && InfusionAppearance == Other.InfusionAppearance
+            && bStowed == Other.bStowed
+            && Revision == Other.Revision;
+    }
+    bool operator!=(const FDarkerReplicatedLoadout& Other) const { return !(*this == Other); }
+};
+
 struct FCombatHitSpec
 {
     float RawDamage = 0.f;
     float PoiseDamage = 0.f;
     float GuardDamage = 0.f;
     FVector SourceLocation = FVector::ZeroVector;
+    TWeakObjectPtr<AActor> InstigatorActor;
     ECombatStatus Status = ECombatStatus::None;
     float StatusBuildup = 0.f;
     ECombatStatus CoatingStatus = ECombatStatus::None;
@@ -36,6 +66,7 @@ struct FCombatHitSpec
     bool bShieldContact = false;
     bool bFire = false;
     bool bPeriodic = false;
+    bool bAllowPvP = false;
 };
 
 struct FCombatHitResult

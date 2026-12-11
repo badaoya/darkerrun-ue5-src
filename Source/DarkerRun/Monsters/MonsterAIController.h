@@ -22,6 +22,7 @@ public:
     void EndPlay(const EEndPlayReason::Type Reason) override;
     void OnCombatEvent(EWeaponCombatEvent Event);
     EMonsterState GetState() const { return State; }
+    ADarkSwordCharacter* SelectTargetPlayer(const AMonsterCharacter& Mob) const;
 private:
     void Enter(EMonsterState Next, float Duration = 0.f);
     void Attack(AMonsterCharacter& Mob, bool bRiposte);

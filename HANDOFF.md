@@ -2,12 +2,17 @@
 
 > 每次里程碑验收通过后更新（总行数保持在 160 行以内）。
 
-## 1. 当前基线（Elden × Dark M0–M8 全部实机落地验收完工）
+## 1. 当前基线（阶段 1 评估与四表建档完成 → 推进五阶段 PvPvE 标准样片）
 - **工程路径**：`E:\NEW Darker\DarkerRun\DarkerRun.uproject`（UE 5.5.4）
-- **当前状态**：**M0–M8 全里程碑完成验收并打标（最新 Tag：`m8-elden-ui-complete`）**
+- **历史基线 Tag**：`m8-elden-ui-complete`（M0–M8 单机原型全验收基线）
+- **核心活文档（四份记录）**：
+  - [01 · 项目目标与规则](docs/records/01-project-goals-and-rules.md)
+  - [02 · 资产与功能清单](docs/records/02-assets-and-features-inventory.md)
+  - [03 · 当前任务与已知问题](docs/records/03-current-tasks-and-issues.md)
+  - [04 · 版本与验收记录](docs/records/04-versions-and-acceptance.md)
+- **新锁定方向（2026-12-01 用户拍板）**：包含 PvP（PvPvE 撤离/攻防，自阶段 2 起按 Server 权威 + Replication 重构底座）| 定点可建防御工事 + 受控怪物袭击 | 以 `DarkerRun` 为起点按五阶段推进
 - **一键试玩入口**：`E:\NEW Darker\DarkerRun\开始DarkerRun试玩.cmd`
 - **原生编译命令**：`& "E:\NEW Darker\UE_5.5\Engine\Build\BatchFiles\Build.bat" DarkerRunEditor Win64 Development "-Project=E:\NEW Darker\DarkerRun\DarkerRun.uproject" -NoHotReloadFromIDE -NoUBA -NoUbaLocal`
-- **锁定设计（全部落地并验证）**：单人完整闭环 | 硬核全掉仅保安全袋（Lv1 `2×2` / Lv2 `2×3` / Lv3 `3×3` + 免费 T1 保底）| 封匣铭纹永久升营地 + 按件词条锻造 | 3 种人型敌兵 + 洞穴巨魔 Boss | 4 张探险大地图全开放
 
 ## 2. 里程碑进度
 - [x] **M0**（`m0-baseline`）：规范 UE 5.5.4 C++ 工程底座、直接 UBT 编译、Git 基线与 RTX 5070 隔离桌面双视角实机验收

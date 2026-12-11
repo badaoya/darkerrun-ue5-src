@@ -57,18 +57,36 @@ const ADungeonDuel* AVillagePlayerController::GetDuel() const
 
 ADungeonDuel* AVillagePlayerController::GetDuel() { return Duel.Get(); }
 
-void AVillagePlayerController::RaiseShield(){bGuardHeld=true;}
-void AVillagePlayerController::LowerShield(){bGuardHeld=false;}
+void AVillagePlayerController::RaiseShield()
+{
+    bGuardHeld = true;
+    if (!HasAuthority()) ServerSetGuard(true);
+}
+
+void AVillagePlayerController::LowerShield()
+{
+    bGuardHeld = false;
+    if (!HasAuthority()) ServerSetGuard(false);
+}
+
+void AVillagePlayerController::ServerSetGuard_Implementation(bool bHeld)
+{
+    if (!HasAuthority()) return;
+    if (!Fighter && GetPawn()) EnsureFighterBound(GetPawn());
+    bGuardHeld = bHeld;
+    if (Fighter && Animation && UsesModernCombat())
+        UpdateWeaponGuard();
+}
 
 void AVillagePlayerController::UpdateExpedition()
 {
-    auto* Mode=GetWorld()->GetAuthGameMode<AVillageGameMode>();
-    if (!Mode) return;
     if (UsesModernCombat())
     {
         UpdateWeaponGuard();
         return;
     }
+    auto* Mode=GetWorld()->GetAuthGameMode<AVillageGameMode>();
+    if (!Mode) return;
     if (Mode->bDungeon && !Duel && GetWorld()->HasBegunPlay() && AuditMode != TEXT("m3-axe-sample"))
     {
         Duel=GetWorld()->SpawnActor<ADungeonDuel>();

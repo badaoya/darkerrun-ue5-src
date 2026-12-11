@@ -17,7 +17,9 @@
 #include "Engine/StaticMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Modules/ModuleManager.h"
+#include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, VillagePlayer)
@@ -32,6 +34,12 @@ const FTransform PlankShieldMount(PlankShieldRotation, PlankShieldLocation, FVec
 
 ADarkSwordCharacter::ADarkSwordCharacter()
 {
+    PrimaryActorTick.bCanEverTick = true;
+    bReplicates = true;
+    SetReplicateMovement(true);
+    SetNetUpdateFrequency(60.f);
+    SetMinNetUpdateFrequency(15.f);
+
     // BP_PlayerCharacter, build 10817.
     GetCapsuleComponent()->InitCapsuleSize(40.f,93.f);
     auto* Body=GetMesh();
@@ -70,6 +78,7 @@ ADarkSwordCharacter::ADarkSwordCharacter()
     const FRotator ShieldRotation(0,-35,0);
     Shield->SetRelativeScale3D(FVector(SwordScale));
     Shield->SetRelativeLocationAndRotation(ShieldRotation.RotateVector(-HandleCenter*SwordScale),ShieldRotation);
+    AuthoredShieldTransform = Shield->GetRelativeTransform();
 
     Boom=CreateDefaultSubobject<USpringArmComponent>(TEXT("ThirdPersonBoom"));
     Boom->SetupAttachment(GetRootComponent());
@@ -113,10 +122,235 @@ ADarkSwordCharacter::ADarkSwordCharacter()
     WeaponTrace->AddTickPrerequisiteComponent(Body);
 }
 
+void ADarkSwordCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(ADarkSwordCharacter, ReplicatedLoadout);
+    DOREPLIFETIME(ADarkSwordCharacter, bReplicatedGuarding);
+    DOREPLIFETIME(ADarkSwordCharacter, bReplicatedDead);
+}
+
 void ADarkSwordCharacter::BeginPlay()
 {
     Super::BeginPlay();
     Combat->OnCombatEvent.AddUObject(this, &ADarkSwordCharacter::ReactToCombat);
+    EnsureCharacterMotionReady();
+    if (!Combat->IsHostileNPC())
+    {
+        // Tone down the default bright-white villager sleeves/tunic so 1P arms read as dark medieval cloth/leather.
+        if (auto* Body = GetMesh(); Body && Body->GetSkeletalMeshAsset())
+        {
+            const auto& Mats = Body->GetSkeletalMeshAsset()->GetMaterials();
+            for (int32 I = 0; I < Mats.Num(); ++I)
+            {
+                const FString Slot = Mats[I].MaterialSlotName.ToString();
+                if (Slot.StartsWith(TEXT("SK_Arm_")))
+                {
+                    if (auto* Dyn = Body->CreateDynamicMaterialInstance(I))
+                        Dyn->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.18f, 0.16f, 0.15f, 1.f));
+                }
+                else if (Slot.StartsWith(TEXT("SK_Chest_")))
+                {
+                    if (auto* Dyn = Body->CreateDynamicMaterialInstance(I))
+                        Dyn->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.14f, 0.13f, 0.13f, 1.f));
+                }
+            }
+        }
+        if (HasAuthority() && Combat->GetEquipment().Damage <= 0.f)
+        {
+            FCombatEquipment DefaultStats;
+            DefaultStats.MaxHealth = 100.f;
+            DefaultStats.Damage = 20.f;
+            DefaultStats.PoiseDamage = 20.f;
+            DefaultStats.bCanBlock = true;
+            DefaultStats.BlockMitigationPct = 70.f;
+            DefaultStats.GuardPoise = 65.f;
+            DefaultStats.DodgeDistance = 1.f;
+            DefaultStats.SkillId = TEXT("ready_thrust");
+            DefaultStats.SkillCooldown = 8.f;
+            Combat->SetPlayerEquipment(DefaultStats, true);
+        }
+        if (ReplicatedLoadout.Revision > 0)
+            ApplyReplicatedLoadoutLocal();
+        else if (!WeaponProfile)
+        {
+            if (auto* DefaultProfile = GetOrCreateProfile(TEXT("t1_iron_sword")))
+                MountWeapon(DefaultProfile, true);
+        }
+        EnableCombatTarget();
+    }
+    if (bReplicatedDead)
+        SetDeathPose();
+}
+
+void ADarkSwordCharacter::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    const bool bServerDrivenController = HasAuthority() && Cast<AVillagePlayerController>(GetController()) != nullptr;
+    if (!Combat->IsHostileNPC() && !IsLocallyControlled() && !bServerDrivenController)
+    {
+        UpdateRemoteLocomotion(DeltaSeconds);
+        if (Combat->GetHP() > 0.f && HasOffHand() && !Combat->IsFrozen())
+            UpdateGuardView(bReplicatedGuarding, 0.f, DeltaSeconds, false);
+    }
+}
+
+void ADarkSwordCharacter::SetPvPEnabled(bool bEnabled)
+{
+    if (Combat) Combat->SetPvPEnabled(bEnabled);
+}
+
+bool ADarkSwordCharacter::IsPvPEnabled() const
+{
+    return Combat ? Combat->IsPvPEnabled() : false;
+}
+
+UWeaponAnimProfile* ADarkSwordCharacter::GetOrCreateProfile(FName ItemId)
+{
+    if (ItemId.IsNone()) return nullptr;
+    auto& Slot = CachedProfiles.FindOrAdd(ItemId);
+    if (!Slot)
+    {
+        UWeaponAnimProfile* Created = UWeaponAnimProfile::CreateNative(this, ItemId);
+        if (Created && GetMesh()->GetSkeletalMeshAsset() && Created->MatchesSkeleton(*GetMesh()->GetSkeletalMeshAsset()))
+            Slot = Created;
+    }
+    return Slot.Get();
+}
+
+void ADarkSwordCharacter::EnsureCharacterMotionReady()
+{
+    if (bMotionReady) return;
+    auto* Body = GetMesh();
+    if (!Body || !Body->GetSkeletalMeshAsset()) return;
+    auto* Anim = Cast<USwordAnimation>(Body->GetAnimInstance());
+    if (!Anim) return;
+    BaseIdleClip = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/Idle.Idle"));
+    BaseWalkClip = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/Walk_F.Walk_F"));
+    BaseArmedMoveClip = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/ArmedMove.ArmedMove"));
+    BaseCrouchIdleClip = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/CrouchIdle.CrouchIdle"));
+    if (!Anim->Aim)
+        Anim->Aim = LoadObject<UDarkAimSamples>(nullptr, TEXT("/Game/SwordMotion/NativeAim.NativeAim"));
+    if (!Anim->Ground && BaseIdleClip)
+        Anim->Ground = BaseIdleClip;
+    if (!Anim->WeaponPose && BaseIdleClip)
+        Anim->WeaponPose = BaseIdleClip;
+    bMotionReady = true;
+}
+
+void ADarkSwordCharacter::UpdateRemoteLocomotion(float Delta)
+{
+    EnsureCharacterMotionReady();
+    auto* Anim = Cast<USwordAnimation>(GetMesh()->GetAnimInstance());
+    if (!Anim) return;
+    const auto* Profile = WeaponProfile.Get();
+    const bool bMoving = GetVelocity().SizeSquared2D() > 36.;
+    UAnimSequence* IdleSeq = Profile && Profile->Idle ? Profile->Idle.Get() : BaseIdleClip.Get();
+    UAnimSequence* MoveSeq = BaseWalkClip.Get() ? BaseWalkClip.Get() : IdleSeq;
+    UAnimSequence* ArmedSeq = Profile && Profile->ArmedMove ? Profile->ArmedMove.Get() : BaseArmedMoveClip.Get();
+    UAnimSequence* GuardSeq = Profile && Profile->GuardIdle ? Profile->GuardIdle.Get() : IdleSeq;
+    if (IdleSeq)
+    {
+        Anim->Ground = bMoving ? MoveSeq : (bIsCrouched && BaseCrouchIdleClip ? BaseCrouchIdleClip.Get() : IdleSeq);
+        Anim->WeaponPose = bReplicatedGuarding ? GuardSeq : (bMoving && ArmedSeq ? ArmedSeq : IdleSeq);
+        Anim->bIsMoving = bMoving;
+        Anim->bGroundLoops = true;
+        Anim->bCrouching = bIsCrouched;
+    }
+}
+
+void ADarkSwordCharacter::SetReplicatedLoadout(FName MainHandItemId, FName OffHandItemId, FName InfusionAppearance, bool bStowed)
+{
+    if (!HasAuthority()) return;
+    if (ReplicatedLoadout.Revision > 0
+        && ReplicatedLoadout.MainHandItemId == MainHandItemId
+        && ReplicatedLoadout.OffHandItemId == OffHandItemId
+        && ReplicatedLoadout.InfusionAppearance == InfusionAppearance
+        && ReplicatedLoadout.bStowed == bStowed)
+        return;
+    ReplicatedLoadout.MainHandItemId = MainHandItemId;
+    ReplicatedLoadout.OffHandItemId = OffHandItemId;
+    ReplicatedLoadout.InfusionAppearance = InfusionAppearance;
+    ReplicatedLoadout.bStowed = bStowed;
+    if (++ReplicatedLoadout.Revision == 0) ReplicatedLoadout.Revision = 1;
+    ApplyReplicatedLoadoutLocal();
+}
+
+void ADarkSwordCharacter::OnRep_ReplicatedLoadout()
+{
+    ApplyReplicatedLoadoutLocal();
+}
+
+void ADarkSwordCharacter::OnRep_ReplicatedGuarding()
+{
+    if (!HasAuthority())
+        WeaponTrace->SetGuarding(bReplicatedGuarding, HasOffHand(), bPlankShieldMounted ? &PlankShieldMount : &AuthoredShieldTransform);
+}
+
+void ADarkSwordCharacter::OnRep_ReplicatedDead()
+{
+    if (bReplicatedDead)
+        SetDeathPose();
+}
+
+void ADarkSwordCharacter::ApplyReplicatedLoadoutLocal()
+{
+    EnsureCharacterMotionReady();
+    UWeaponAnimProfile* Next = GetOrCreateProfile(ReplicatedLoadout.MainHandItemId);
+    UWeaponAnimProfile* ShieldOnly = GetOrCreateProfile(TEXT("t1_iron_sword"));
+    if (!ReplicatedLoadout.OffHandItemId.IsNone())
+        MountShield(ReplicatedLoadout.OffHandItemId);
+    MountWeapon(Next, !ReplicatedLoadout.OffHandItemId.IsNone(), ShieldOnly);
+    SetBladeInfusionAppearance(ReplicatedLoadout.InfusionAppearance);
+    SetEquipmentStowed(ReplicatedLoadout.bStowed);
+}
+
+void ADarkSwordCharacter::MulticastPlaySwing_Implementation(uint16 ActionSeq, FName WeaponId, int32 Step, bool bCounter, float SpeedScale)
+{
+    if (HasAuthority()) return;
+    if (ActionSeq != 0 && ActionSeq == LastMulticastActionSeq) return;
+    LastMulticastActionSeq = ActionSeq;
+    EnsureCharacterMotionReady();
+    auto* Profile = !WeaponId.IsNone() ? GetOrCreateProfile(WeaponId) : WeaponProfile.Get();
+    if (!Profile) return;
+    const FWeaponAttack* Attack = bCounter ? &Profile->GuardCounter
+        : (Profile->Attacks.IsValidIndex(Step - 1) ? &Profile->Attacks[Step - 1] : nullptr);
+    if (Attack && Attack->Clip)
+        PlayWeaponAction(Attack->Clip, Profile->AttackSpeed * SpeedScale, .2f, .3f);
+}
+
+void ADarkSwordCharacter::MulticastPlaySkill_Implementation(uint16 ActionSeq, FName WeaponId, FName SkillId, int32 AttackIndex)
+{
+    if (HasAuthority()) return;
+    if (ActionSeq != 0 && ActionSeq == LastMulticastActionSeq) return;
+    LastMulticastActionSeq = ActionSeq;
+    EnsureCharacterMotionReady();
+    auto* Profile = !WeaponId.IsNone() ? GetOrCreateProfile(WeaponId) : WeaponProfile.Get();
+    if (!Profile) return;
+    if (SkillId == TEXT("barbaric_roar"))
+        PlayWeaponAction(Profile->Equip, 1.4f, .08f, .14f);
+    else if (Profile->Attacks.IsValidIndex(AttackIndex))
+        PlayWeaponAction(Profile->Attacks[AttackIndex].Clip, Profile->AttackSpeed, .12f, .16f);
+}
+
+void ADarkSwordCharacter::MulticastPlayDodge_Implementation(uint16 ActionSeq)
+{
+    if (HasAuthority()) return;
+    if (ActionSeq != 0 && ActionSeq == LastMulticastActionSeq) return;
+    LastMulticastActionSeq = ActionSeq;
+    EnsureCharacterMotionReady();
+    if (WeaponProfile && WeaponProfile->CrouchIdle)
+        PlayWeaponAction(WeaponProfile->CrouchIdle, 1.f, .06f, .10f);
+}
+
+void ADarkSwordCharacter::MulticastPlayGuardTransition_Implementation(bool bStart)
+{
+    if (HasAuthority() || !WeaponProfile) return;
+    EnsureCharacterMotionReady();
+    if (bStart)
+        PlayWeaponAction(WeaponProfile->GuardStart, 1.f, .16f, .20f, HasOffHand() ? WeaponProfile->ShieldGuardStart.Get() : nullptr);
+    else
+        PlayWeaponAction(WeaponProfile->GuardEnd, 1.f, .16f, .20f, HasOffHand() ? WeaponProfile->ShieldGuardEnd.Get() : nullptr);
 }
 
 void ADarkSwordCharacter::EnableCombatTarget()
@@ -152,6 +386,7 @@ void ADarkSwordCharacter::MountShield(FName ItemId)
             bPlankShieldMounted = true;
             Shield->SetStaticMesh(Plank);
             Shield->SetRelativeTransform(PlankShieldMount);
+            AuthoredShieldTransform = PlankShieldMount;
             return;
         }
     }
@@ -161,6 +396,7 @@ void ADarkSwordCharacter::MountShield(FName ItemId)
         Shield->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,
             TEXT("/Game/DepthsBelow/Geometry/Props/CandleHolders/SM_Torch01.SM_Torch01")));
         Shield->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector(.65f)));
+        AuthoredShieldTransform = Shield->GetRelativeTransform();
         return;
     }
     if (ItemId == TEXT("t1_buckler") || ItemId == TEXT("t1_round_shield"))
@@ -176,11 +412,13 @@ void ADarkSwordCharacter::MountShield(FName ItemId)
             const FVector Handle(0, bBuckler ? 16. : 19., 0);
             Shield->SetStaticMesh(ShieldMesh);
             Shield->SetRelativeTransform(FTransform(Rotation, Rotation.RotateVector(-Handle * Scale), Scale));
+            AuthoredShieldTransform = Shield->GetRelativeTransform();
             return;
         }
     }
     Shield->SetStaticMesh(Defaults->Shield->GetStaticMesh());
     Shield->SetRelativeTransform(Defaults->Shield->GetRelativeTransform());
+    AuthoredShieldTransform = Shield->GetRelativeTransform();
 }
 
 UAnimMontage* ADarkSwordCharacter::PlayWeaponAction(UAnimSequence* Clip, float Rate, float BlendIn, float BlendOut, UAnimSequence* OffhandClip)
@@ -211,7 +449,9 @@ UAnimMontage* ADarkSwordCharacter::StartWeaponSwing(const FWeaponAttack& Attack,
 
 void ADarkSwordCharacter::SetWeaponGuard(bool bActive)
 {
-    WeaponTrace->SetGuarding(bActive, HasOffHand(), bPlankShieldMounted ? &PlankShieldMount : nullptr);
+    if (HasAuthority())
+        bReplicatedGuarding = bActive && HasOffHand();
+    WeaponTrace->SetGuarding(bActive, HasOffHand(), bPlankShieldMounted ? &PlankShieldMount : &AuthoredShieldTransform);
 }
 
 void ADarkSwordCharacter::ReactToCombat(EWeaponCombatEvent Event)
@@ -244,12 +484,14 @@ void ADarkSwordCharacter::ReactToCombat(EWeaponCombatEvent Event)
 
 void ADarkSwordCharacter::SetDeathPose()
 {
+    if (HasAuthority()) bReplicatedDead = true;
     TorsoTarget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     GetCharacterMovement()->DisableMovement();
 }
 
 void ADarkSwordCharacter::SetView(bool ThirdPerson)
 {
+    bIsThirdPersonView = ThirdPerson;
     auto* Body=GetMesh();
     ShieldGrip->AttachToComponent(Body,FAttachmentTransformRules::SnapToTargetNotIncludingScale,TEXT("weapon_l"));
     ShieldGrip->SetRelativeTransform(FTransform::Identity);
@@ -268,6 +510,7 @@ void ADarkSwordCharacter::SetView(bool ThirdPerson)
             for (int32 LOD=0; LOD<Skin->GetLODNum(); ++LOD) Body->ShowMaterialSection(I,I,Visible,LOD);
         }
     UpdatePlankShieldView(!ThirdPerson);
+    UpdateRegularShieldView(!ThirdPerson);
 }
 
 void ADarkSwordCharacter::SetEquipmentStowed(bool bStowed)
@@ -295,17 +538,18 @@ void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delt
     if (!Guarding && !bPalmMounted && GuardViewWeight==0.f && GripBlend==1.f)
     {
         UpdatePlankShieldView(bAdjustCamera);
+        UpdateRegularShieldView(bAdjustCamera);
         return;
     }
     auto* Body=GetMesh();
     constexpr float BlendDuration=.18f; // Match the upper body's guard animation blend.
     GuardViewWeight=FMath::FInterpConstantTo(GuardViewWeight,Guarding?1.f:0.f,Delta,1.f/BlendDuration);
 
-    // In the guard clip the eye socket sits behind the collar. The socket faces
-    // sideways relative to the camera and inherits the imported skeleton scale.
+    // In the guard clip the eye socket sits behind the collar and near the right shirt cuff.
+    // Raise and advance slightly so 1P sightline stays clear above the raised sword hilt and cuff.
     const FVector SocketScale=Body->GetSocketTransform(TEXT("camera")).GetScale3D();
-    const float Height=18.f-.26f*FMath::Max(0.f,Pitch);
-    const FVector EyeOffset=FVector(-14,14,Height)/SocketScale;
+    const float Height=25.f-.26f*FMath::Max(0.f,Pitch);
+    const FVector EyeOffset=FVector(-16,21,Height)/SocketScale;
     if (bAdjustCamera) View->SetRelativeLocation(EyeOffset*FMath::SmoothStep(0.f,1.f,GuardViewWeight));
 
     if (Guarding!=bPalmMounted)
@@ -332,6 +576,7 @@ void ADarkSwordCharacter::UpdateGuardView(bool Guarding, float Pitch, float Delt
         ShieldGrip->SetRelativeTransform(Current);
     }
     UpdatePlankShieldView(bAdjustCamera);
+    UpdateRegularShieldView(bAdjustCamera);
 }
 
 void ADarkSwordCharacter::UpdatePlankShieldView(bool bFirstPerson)
@@ -345,6 +590,28 @@ void ADarkSwordCharacter::UpdatePlankShieldView(bool bFirstPerson)
     Shield->SetRelativeScale3D(FVector(PlankShieldScale * FMath::Lerp(1., .86, RestWeight)));
 }
 
+void ADarkSwordCharacter::UpdateRegularShieldView(bool bFirstPerson)
+{
+    if (bPlankShieldMounted || !Shield || !Shield->GetStaticMesh()) return;
+    const bool bApplyFirstPersonOffset = bFirstPerson && IsLocallyControlled() && !bIsThirdPersonView;
+    if (!bApplyFirstPersonOffset)
+    {
+        Shield->SetRelativeTransform(AuthoredShieldTransform);
+        return;
+    }
+    // Lower and slightly tuck regular shields in local 1P view so the left viewport stays clear;
+    // GuardShape collision remains anchored to AuthoredShieldTransform.
+    const double SmoothGuard = FMath::SmoothStep(0.f, 1.f, GuardViewWeight);
+    const FVector IdleWorldOffset = GetActorRightVector() * -11. + FVector(0., 0., -14.);
+    const FVector GuardWorldOffset = GetActorRightVector() * -6. + FVector(0., 0., -8.);
+    const FVector WorldOffset = FMath::Lerp(IdleWorldOffset, GuardWorldOffset, SmoothGuard);
+    const FVector LocalOffset = ShieldGrip->GetComponentTransform().InverseTransformVectorNoScale(WorldOffset);
+    FTransform Visual = AuthoredShieldTransform;
+    Visual.SetLocation(AuthoredShieldTransform.GetLocation() + LocalOffset);
+    Visual.SetScale3D(AuthoredShieldTransform.GetScale3D() * FMath::Lerp(.86, .92, SmoothGuard));
+    Shield->SetRelativeTransform(Visual);
+}
+
 AVillageGameMode::AVillageGameMode()
 {
     DefaultPawnClass=ADarkSwordCharacter::StaticClass();
@@ -355,56 +622,95 @@ AVillageGameMode::AVillageGameMode()
 void AVillagePlayerController::OnPossess(APawn* InPawn)
 {
     Super::OnPossess(InPawn);
-    Fighter=Cast<ADarkSwordCharacter>(InPawn);
-    if (!Fighter) return;
-    auto* Body=Fighter->GetMesh();
+    EnsureFighterBound(InPawn);
+}
+
+void AVillagePlayerController::AcknowledgePossession(APawn* P)
+{
+    Super::AcknowledgePossession(P);
+    EnsureFighterBound(P);
+}
+
+void AVillagePlayerController::OnRep_Pawn()
+{
+    Super::OnRep_Pawn();
+    EnsureFighterBound(GetPawn());
+}
+
+void AVillagePlayerController::EnsureFighterBound(APawn* InPawn)
+{
+    auto* NextFighter = Cast<ADarkSwordCharacter>(InPawn);
+    if (!NextFighter) return;
+    if (Fighter == NextFighter && Animation && bClipsLoaded)
+    {
+        if (IsLocalController())
+        {
+            Fighter->SetView(bThirdPerson);
+            bShowMouseCursor = false;
+            SetInputMode(FInputModeGameOnly());
+        }
+        return;
+    }
+    Fighter = NextFighter;
+    auto* Body = Fighter->GetMesh();
     if (!ensure(Body->GetSkeletalMeshAsset())) return;
-    Animation=CastChecked<USwordAnimation>(Body->GetAnimInstance());
+    Animation = CastChecked<USwordAnimation>(Body->GetAnimInstance());
     Body->AddTickPrerequisiteActor(this);
     Body->AddTickPrerequisiteComponent(Fighter->GetCharacterMovement());
-    const auto* Skeleton=Body->GetSkeletalMeshAsset()->GetSkeleton();
-    auto LoadClip=[&](const FString& Name)
+    const auto* Skeleton = Body->GetSkeletalMeshAsset()->GetSkeleton();
+    auto LoadClip = [&](const FString& Name)
     {
-        const FString Path=FString::Printf(TEXT("/Game/SwordMotion/Original/%s.%s"),*Name,*Name);
-        UAnimSequence* Clip=LoadObject<UAnimSequence>(nullptr,*Path);
-        checkf(Clip && Clip->GetSkeleton()==Skeleton,TEXT("Dark motion asset or skeleton mismatch: %s"),*Path);
-        Clips.Add(FName(*Name),Clip);
+        const FString Path = FString::Printf(TEXT("/Game/SwordMotion/Original/%s.%s"), *Name, *Name);
+        UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, *Path);
+        checkf(Clip && Clip->GetSkeleton() == Skeleton, TEXT("Dark motion asset or skeleton mismatch: %s"), *Path);
+        Clips.Add(FName(*Name), Clip);
         return Clip;
     };
-    for (const TCHAR* Name : {TEXT("Idle"),TEXT("ArmedMove"),TEXT("CrouchIdle"),TEXT("JumpStart"),TEXT("JumpLoop"),TEXT("JumpLand"),
-        TEXT("Attack_01"),TEXT("Attack_02"),TEXT("Attack_03"),TEXT("Walk_F"),TEXT("Walk_B"),TEXT("Walk_L"),TEXT("Walk_R"),
-        TEXT("Crouch_F"),TEXT("Crouch_B"),TEXT("Crouch_L"),TEXT("Crouch_R"),TEXT("Crouch_FL"),TEXT("Crouch_FR"),TEXT("Crouch_BL"),TEXT("Crouch_BR")})
-        LoadClip(Name);
-    Animation->Aim=LoadObject<UDarkAimSamples>(nullptr,TEXT("/Game/SwordMotion/NativeAim.NativeAim"));
-    check(Animation->Aim && Animation->Aim->Samples.Num()==10*Animation->Aim->BoneNames.Num());
-    GuardIdle=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/SwordMotion/Original/GuardIdle.GuardIdle"));
-    for (int32 I=1; I<=3; ++I)
+    if (!bClipsLoaded)
     {
-        FString Name=FString::Printf(TEXT("/Game/DuelAudio/one_swing%d.one_swing%d"),I,I);
-        SwingSounds.Add(LoadObject<USoundBase>(nullptr,*Name));
+        for (const TCHAR* Name : {TEXT("Idle"),TEXT("ArmedMove"),TEXT("CrouchIdle"),TEXT("JumpStart"),TEXT("JumpLoop"),TEXT("JumpLand"),
+            TEXT("Attack_01"),TEXT("Attack_02"),TEXT("Attack_03"),TEXT("Walk_F"),TEXT("Walk_B"),TEXT("Walk_L"),TEXT("Walk_R"),
+            TEXT("Crouch_F"),TEXT("Crouch_B"),TEXT("Crouch_L"),TEXT("Crouch_R"),TEXT("Crouch_FL"),TEXT("Crouch_FR"),TEXT("Crouch_BL"),TEXT("Crouch_BR")})
+            LoadClip(Name);
+        GuardIdle = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/SwordMotion/Original/GuardIdle.GuardIdle"));
+        for (int32 I = 1; I <= 3; ++I)
+        {
+            FString Name = FString::Printf(TEXT("/Game/DuelAudio/one_swing%d.one_swing%d"), I, I);
+            SwingSounds.Add(LoadObject<USoundBase>(nullptr, *Name));
+        }
+        bClipsLoaded = true;
     }
-    bThirdPerson=false;
+    Animation->Aim = LoadObject<UDarkAimSamples>(nullptr, TEXT("/Game/SwordMotion/NativeAim.NativeAim"));
+    check(Animation->Aim && Animation->Aim->Samples.Num() == 10 * Animation->Aim->BoneNames.Num());
+    bThirdPerson = false;
     WeaponProfiles.Reset();
-    bLoadoutApplied=false;
+    bLoadoutApplied = false;
     PendingSkill = NAME_None;
     DodgeRemaining = 0.f;
     auto* DefaultProfile = UWeaponAnimProfile::CreateNative(this, TEXT("t1_iron_sword"));
     WeaponProfiles.Add(DefaultProfile->ItemId, DefaultProfile);
-    Fighter->MountWeapon(DefaultProfile, true);
+    if (!Fighter->GetWeaponProfile())
+        Fighter->MountWeapon(DefaultProfile, true);
+    if (HasAuthority() && Fighter->GetReplicatedLoadout().Revision == 0)
+        Fighter->SetReplicatedLoadout(TEXT("t1_iron_sword"), TEXT("t1_round_shield"), NAME_None, false);
     if (UsesModernCombat())
     {
         Fighter->EnableCombatTarget();
+        Fighter->Combat->OnCombatEvent.RemoveAll(this);
         Fighter->Combat->OnCombatEvent.AddUObject(this, &AVillagePlayerController::ReceiveCombatEvent);
     }
-    Fighter->SetView(false);
-    bShowMouseCursor=false;
-    SetInputMode(FInputModeGameOnly());
-    ActiveAction=nullptr; ComboStep=0; Strike=NAME_None; bQueuedSwing=false;
-    ActiveGround=NAME_None; JumpPhase=EJumpPhase::Ground; PhaseTime=0;
-    if (FParse::Value(FCommandLine::Get(),TEXT("SwordReel="),ReelDir))
+    if (IsLocalController())
     {
-        FParse::Value(FCommandLine::Get(),TEXT("SwingAudit="),AuditMode);
-        FApp::SetFixedDeltaTime(1./60.); FApp::SetUseFixedTimeStep(true);
+        Fighter->SetView(false);
+        bShowMouseCursor = false;
+        SetInputMode(FInputModeGameOnly());
+    }
+    ActiveAction = nullptr; ComboStep = 0; Strike = NAME_None; bQueuedSwing = false;
+    ActiveGround = NAME_None; JumpPhase = EJumpPhase::Ground; PhaseTime = 0;
+    if (IsLocalController() && FParse::Value(FCommandLine::Get(), TEXT("SwordReel="), ReelDir))
+    {
+        FParse::Value(FCommandLine::Get(), TEXT("SwingAudit="), AuditMode);
+        FApp::SetFixedDeltaTime(1. / 60.); FApp::SetUseFixedTimeStep(true);
 #if !UE_BUILD_SHIPPING
         if (AuditMode == TEXT("m3-axe-sample"))
         {
@@ -419,8 +725,10 @@ void AVillagePlayerController::OnPossess(APawn* InPawn)
 #endif
     }
     UpdateMotion(0.f);
-    UE_LOG(LogTemp,Display,TEXT("Dark 10817 player: %s | mesh %s | sword %s | %d native sequences | view %s | grip %s"),
-        *Fighter->GetClass()->GetName(),*Body->GetSkeletalMeshAsset()->GetPathName(),*GetPathNameSafe(Fighter->Blade->GetStaticMesh()),Clips.Num(),*Fighter->View->GetAttachSocketName().ToString(),*Fighter->Blade->GetAttachParent()->GetAttachSocketName().ToString());
+    UE_LOG(LogTemp, Display, TEXT("Dark 10817 player: %s | auth=%d local=%d | mesh %s | sword %s | %d native sequences | view %s | grip %s"),
+        *Fighter->GetClass()->GetName(), HasAuthority(), IsLocalController(), *Body->GetSkeletalMeshAsset()->GetPathName(),
+        *GetPathNameSafe(Fighter->Blade->GetStaticMesh()), Clips.Num(),
+        *Fighter->View->GetAttachSocketName().ToString(), *Fighter->Blade->GetAttachParent()->GetAttachSocketName().ToString());
 }
 
 void AVillagePlayerController::SetupInputComponent()
@@ -441,18 +749,39 @@ void AVillagePlayerController::SetupInputComponent()
     InputComponent->BindAxisKey(EKeys::MouseX,this,&AVillagePlayerController::LookHorizontal);
     InputComponent->BindAxisKey(EKeys::MouseY,this,&AVillagePlayerController::LookVertical);
 }
+void AVillagePlayerController::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    // Dedicated servers skip PlayerTick() for remote controllers; advance authoritative combat, guard, and montages here.
+    if (HasAuthority() && !IsLocalController())
+    {
+        if (!Fighter && GetPawn()) EnsureFighterBound(GetPawn());
+        if (!Fighter || !Animation) return;
+        UpdateSkillAndDodge(DeltaSeconds);
+        UpdateExpedition();
+        const bool bGuardVisual = bGuardActive && Fighter->HasOffHand();
+        Fighter->UpdateGuardView(bGuardVisual, FRotator::NormalizeAxis(GetControlRotation().Pitch), DeltaSeconds, false);
+        UpdateMotion(DeltaSeconds);
+    }
+}
+
 void AVillagePlayerController::PlayerTick(float Delta)
 {
     Super::PlayerTick(Delta);
+    if (!Fighter && GetPawn()) EnsureFighterBound(GetPawn());
     if (!Fighter || !Animation) return;
     UpdateSkillAndDodge(Delta);
     UpdateExpedition();
-    Fighter->UpdateGuardView(bGuardActive && Fighter->HasOffHand(), FRotator::NormalizeAxis(GetControlRotation().Pitch), Delta, !bThirdPerson);
-    if (!ReelDir.IsEmpty()) TickSwingAudit();
-    const FVector Input(float(IsInputKeyDown(EKeys::W))-float(IsInputKeyDown(EKeys::S)),
-                        float(IsInputKeyDown(EKeys::D))-float(IsInputKeyDown(EKeys::A)),0);
-    if (DodgeRemaining <= 0.f)
-        Fighter->AddMovementInput(FRotator(0,GetControlRotation().Yaw,0).RotateVector(Input.GetSafeNormal()));
+    const bool bGuardVisual = (HasAuthority() ? bGuardActive : Fighter->Combat->IsGuarding()) && Fighter->HasOffHand();
+    Fighter->UpdateGuardView(bGuardVisual, FRotator::NormalizeAxis(GetControlRotation().Pitch), Delta, IsLocalController() && !bThirdPerson);
+    if (IsLocalController())
+    {
+        if (!ReelDir.IsEmpty()) TickSwingAudit();
+        const FVector Input(float(IsInputKeyDown(EKeys::W))-float(IsInputKeyDown(EKeys::S)),
+                            float(IsInputKeyDown(EKeys::D))-float(IsInputKeyDown(EKeys::A)),0);
+        if (DodgeRemaining <= 0.f)
+            Fighter->AddMovementInput(FRotator(0,GetControlRotation().Yaw,0).RotateVector(Input.GetSafeNormal()));
+    }
     UpdateMotion(Delta);
 }
 void AVillagePlayerController::StartJump(){if (Fighter && !Fighter->bIsCrouched) Fighter->Jump();}

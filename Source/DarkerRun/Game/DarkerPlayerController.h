@@ -4,7 +4,11 @@
 #include "VillagePlayer.h"
 #include "DarkerPlayerController.generated.h"
 
+class ADarkerDoorActor;
+class AHideoutFortificationSlot;
+class ALootContainerActor;
 class UDarkerBattleHUDWidget;
+class UDarkerRunInventoryComponent;
 class UUserWidget;
 enum class EHideoutStation : uint8;
 
@@ -13,6 +17,7 @@ class DARKERRUN_API ADarkerPlayerController : public AVillagePlayerController
 {
     GENERATED_BODY()
 public:
+    ADarkerPlayerController();
     void BeginPlay() override;
     void EndPlay(const EEndPlayReason::Type Reason) override;
     void SetupInputComponent() override;
@@ -30,6 +35,26 @@ public:
     bool UseConsumable(EDarkerContainer From, FGuid Id, FString& Error);
     bool AcknowledgeSummary(FString& Error);
     bool UpgradeHideout(FString& Error);
+    UDarkerRunInventoryComponent* GetRunInventory() const { return RunInventory; }
+    ALootContainerActor* GetActiveLootContainer() const { return ActiveLootContainer.Get(); }
+
+    UFUNCTION(Server, Reliable)
+    void ServerRequestToggleDoor(ADarkerDoorActor* Door);
+
+    UFUNCTION(Server, Reliable)
+    void ServerRequestOpenLoot(ALootContainerActor* Container);
+
+    UFUNCTION(Server, Reliable)
+    void ServerRequestCloseLoot(ALootContainerActor* Container);
+
+    UFUNCTION(Server, Reliable)
+    void ServerRequestTakeLootItem(ALootContainerActor* Container, FGuid ItemId);
+
+    UFUNCTION(Client, Reliable)
+    void ClientNotifyLootOpened(ALootContainerActor* Container);
+
+    UFUNCTION(Client, Reliable)
+    void ClientNotifyStatus(const FString& Message);
 
 protected:
     bool UsesModernCombat() const override;
@@ -38,6 +63,9 @@ protected:
     void QuitPractice() override;
 
 private:
+    ADarkerDoorActor* FindNearbyDoor() const;
+    ALootContainerActor* FindNearbyLoot() const;
+    AHideoutFortificationSlot* FindNearbyFortificationSlot() const;
     void OpenPanel(UUserWidget* Widget);
     void Travel(EDarkerMap Map);
     void OpenInventory(bool bExternal, EDarkerContainer External);
@@ -51,8 +79,10 @@ private:
     EDarkerReturn GetDuelResult() const;
     EHideoutStation FindStation() const;
 
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UDarkerRunInventoryComponent> RunInventory;
     UPROPERTY() TObjectPtr<UDarkerBattleHUDWidget> BattleHUD;
     UPROPERTY() TObjectPtr<UUserWidget> Panel;
+    TWeakObjectPtr<ALootContainerActor> ActiveLootContainer;
     float ExtractionElapsed = 0.f;
     float RetryDelay = 0.f;
     float StatusSeconds = 0.f;
@@ -71,6 +101,20 @@ private:
     void TickM4QA(float DeltaSeconds);
     void TickM7QA(float DeltaSeconds);
     void TickM8QA(float DeltaSeconds);
+    void TickStage2QA(float DeltaSeconds);
+    void TickStage2NetProbe(float DeltaSeconds);
+    FString Stage2Output;
+    FString Stage2NetRole;
+    int32 Stage2Frame = 0;
+    int32 Stage2VideoFrame = 0;
+    double Stage2StepStarted = 0.;
+    bool bStage2SawDoorOpen = false;
+    bool bStage2SawGuardHit = false;
+    bool bStage2SawPlayerBlock = false;
+    bool bStage2SawChestLoot = false;
+    bool bStage2NetDone = false;
+    float Stage2NetStartHP = 0.f;
+    FGuid Stage2ProbeItemId;
     FString M8Output;
     double M8StepStarted = 0.;
     double M8LastFrame = 0.;

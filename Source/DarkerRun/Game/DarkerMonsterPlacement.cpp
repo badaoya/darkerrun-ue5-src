@@ -91,6 +91,11 @@ void AddEncounterLight(UWorld& World, FVector At, float Intensity, float Radius,
 
 void ADarkerGameMode::PrepareMonsters(const APawn& Pawn)
 {
+    if (IsStage2BenchmarkWorld())
+    {
+        EnsureStage2DungeonSegment();
+        return;
+    }
     auto* Instance = GetGameInstance<UDarkerGameInstance>();
     if (!Instance || !Instance->IsExpedition()) return;
     UWorld* World = GetWorld();

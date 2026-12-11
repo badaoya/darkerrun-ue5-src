@@ -213,13 +213,15 @@ void UWeaponTraceComponent::SweepBlade(const FTransform& Previous, const FTransf
 
 bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
 {
+    if (!Attributes || !Attributes->HasCombatAuthority()) return false;
     AActor* Target = Hit.GetActor();
     if (!Target || HitThisSwing.Contains(Target)) return false;
     auto* Defense = Target->FindComponentByClass<UWeaponTraceComponent>();
     if (!Defense || !Defense->Attributes || Defense->Attributes->GetHP() <= 0.f) return false;
-    if (Attributes->IsHostileNPC() && Defense->Attributes->IsHostileNPC()) return false;
-    const bool bDefensiveProp = Hit.GetComponent() == Defense->GuardShape;
     UCombatAttributeComponent* TargetStats = Defense->Attributes;
+    const bool bEffectivePvP = Attributes->IsPvPEnabled() && TargetStats->IsPvPEnabled();
+    if (!UCombatAttributeComponent::CanDamageTarget(Attributes, TargetStats, bEffectivePvP)) return false;
+    const bool bDefensiveProp = Hit.GetComponent() == Defense->GuardShape;
     if (bDefensiveProp)
     {
         const FVector ToAttacker = (GetOwner()->GetActorLocation() - Target->GetActorLocation()).GetSafeNormal2D();
@@ -230,6 +232,7 @@ bool UWeaponTraceComponent::ResolveContact(const FHitResult& Hit)
     const FVector SoundPosition = Hit.Location;
     auto Spec = Attributes->MakeAttackHit(Profile->Damage, Profile->PoiseDamage, DamageScale);
     Spec.bShieldContact = bDefensiveProp;
+    Spec.bAllowPvP = bEffectivePvP;
     const bool bFinisher = bFinisherSwing || TargetStats->GetEvent() == EWeaponCombatEvent::GuardBroken;
     const auto Result = TargetStats->ApplyCombatHit(Spec);
     if (Result.bEvaded || Result.Event == EWeaponCombatEvent::None) return false;
